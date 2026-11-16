@@ -1924,8 +1924,21 @@ class BookingService {
 
     if (actorType === 'driver') {
       const driver = await Driver.findById(actorId);
-      if (!driver || !driver.isVerified) {
-        throw new ApiError(403, 'Your profile must be verified by an admin before you can express interest');
+      if (!driver) throw new ApiError(404, 'Driver profile not found');
+
+      if (!driver.isVerified) {
+        // KYC is no longer collected at signup — individual drivers complete it from Profile
+        const kycIncomplete = [driver.kycStatus, driver.accountInfoStatus]
+          .some(status => status === 'pending' || status === 'rejected');
+        if (driver.driverRole === 'employee') {
+          throw new ApiError(403, 'Your profile must be verified by an admin before you can express interest');
+        }
+        if (kycIncomplete) {
+          throw new ApiError(403, 'Please complete your KYC from the Profile page before accepting trips',
+            [{ code: 'KYC_REQUIRED' }]);
+        }
+        throw new ApiError(403, 'Your KYC is under review. You can accept trips once an admin verifies it',
+          [{ code: 'KYC_UNDER_REVIEW' }]);
       }
 
       // Check if driver has a verified vehicle matching the load's truckType

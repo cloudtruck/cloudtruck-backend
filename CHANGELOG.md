@@ -2,6 +2,22 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-11-16 — Fix driver self-delete AuditLog validation error
+
+#### Fixed
+- `src/models/auditLog.model.js`: add `DELETE_OWN_ACCOUNT` to the `action` enum. Driver self-delete (`DriverService.deleteMyAccount`) failed with "AuditLog validation failed: action `DELETE_OWN_ACCOUNT` is not a valid enum value". The audit write runs last, so the account was already soft-deleted when the user saw the error.
+
+#### Added
+- `test/auditLog.model.spec.js`: schema validation tests for the new action and for rejecting unknown actions.
+
+### 2026-11-16 — KYC gate on express interest
+
+#### Changed
+- `src/services/booking.service.js` `expressInterest`: unverified individual drivers with pending/rejected KYC or account info get 403 `KYC_REQUIRED` ("Please complete your KYC from the Profile page…"). Submitted-but-unverified drivers get 403 `KYC_UNDER_REVIEW`. Unverified employee drivers keep the original "must be verified by an admin" message. A missing driver now returns 404. Supports moving KYC out of driver signup.
+
+#### Added
+- `test/booking.expressInterest.kyc.spec.js`: tests for the KYC gate.
+
 2026-03-28 | cloudtruck-backend | src/models/organizationSettings.model.js | Add addressSubSchema subdocument and addresses array field to OrganizationSettings
 2026-03-28 | cloudtruck-backend | src/models/branch.model.js | Add trafficCoordinator field (ObjectId ref Staff) to Branch schema
 2026-03-28 | cloudtruck-backend | src/controllers/organization.controller.js | Add getAddresses, addAddress, updateAddress, deleteAddress, setPrimaryAddress controller methods

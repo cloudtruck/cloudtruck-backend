@@ -88,6 +88,7 @@ const auditLogSchema = new mongoose.Schema(
         'CREATE_USER',
         'UPDATE_USER',
         'DELETE_USER',
+        'DELETE_OWN_ACCOUNT',
         'CHANGE_USER_ROLE',
         'RESET_PASSWORD',
         'CHANGE_USER_STATUS',

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AUTH_SCOPES } from '../utils/authCookies.js';
 
 /**
  * Send OTP Validator
@@ -20,26 +21,6 @@ export const verifyOTPSchema = z.object({
     otp: z.string().min(4, 'OTP must be at least 4 digits').max(6, 'OTP must be at most 6 digits'),
     role: z.enum(['customer', 'driver', 'supplier'], {
       errorMap: () => ({ message: 'Role must be customer, driver, or supplier' })
-    }),
-    deviceInfo: z.object({
-      fcmToken: z.string().optional(),
-      deviceModel: z.string().optional(),
-      os: z.string().optional(),
-      appVersion: z.string().optional(),
-      ipAddress: z.string().optional()
-    }).optional()
-  })
-});
-
-/**
- * Mobile Login Validator
- * POST /api/v1/auth/login/mobile
- */
-export const mobileLoginSchema = z.object({
-  body: z.object({
-    phone: z.string().min(10, 'Phone number must be at least 10 digits'),
-    role: z.enum(['customer', 'driver'], {
-      errorMap: () => ({ message: 'Role must be either customer or driver' })
     }),
     deviceInfo: z.object({
       fcmToken: z.string().optional(),
@@ -104,7 +85,9 @@ export const registerStaffSchema = z.object({
  */
 export const refreshTokenSchema = z.object({
   body: z.object({
-    refreshToken: z.string().optional()
+    refreshToken: z.string().optional(),
+    // Web apps send their scope so only their own refresh cookie is used (see utils/authCookies.js)
+    scope: z.enum(AUTH_SCOPES).optional()
   }).optional()
 });
 

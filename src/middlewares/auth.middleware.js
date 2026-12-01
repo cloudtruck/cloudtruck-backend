@@ -4,14 +4,22 @@ import ApiError from '../utils/ApiError.js';
 import User from '../models/user.model.js';
 
 /**
+ * The Authorization header wins over the accessToken cookie.
+ * The cookie is shared by every web app on the same API host, so a login made in one app
+ * (for example the customer site) must not override the Bearer token another app (the admin
+ * dashboard) is explicitly sending. The cookie is only a fallback when no header is sent.
+ */
+const getAccessToken = (req) =>
+  req.header("Authorization")?.replace("Bearer ", "") || req.cookies?.accessToken;
+
+
+/**
  * Verify JWT Token
  * Extracts token from cookies or Authorization header
  * Verifies token and attaches user to req.user
  */
 export const verifyJWT = asyncHandler(async (req, res, next) => {
-  // Extract token from cookies or Authorization header
-  const token = req.cookies?.accessToken || 
-                req.header("Authorization")?.replace("Bearer ", "");
+  const token = getAccessToken(req);
   
   if (!token) {
     throw new ApiError(401, "Unauthorized - No token provided");
@@ -89,8 +97,7 @@ export const checkRole = (...roles) => {
  * Useful for routes that work with or without authentication
  */
 export const optionalAuth = asyncHandler(async (req, res, next) => {
-  const token = req.cookies?.accessToken || 
-                req.header("Authorization")?.replace("Bearer ", "");
+  const token = getAccessToken(req);
   
   if (!token) {
     return next();

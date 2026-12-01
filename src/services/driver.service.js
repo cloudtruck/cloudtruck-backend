@@ -9,6 +9,7 @@ import MasterData from '../models/masterData.model.js';
 import DocumentService from './document.service.js';
 import NotificationService from './notification.service.js';
 import ApiError from '../utils/ApiError.js';
+import { normalizePhone } from '../utils/phone.js';
 
 /**
  * Driver Service
@@ -43,29 +44,39 @@ class DriverService {
       const { phone, email, password } = newUser;
 
       // Check for existing user with same phone/email (only check if provided)
+      const normalizedPhone = normalizePhone(phone);
       const orConditions = [];
-      if (phone) orConditions.push({ phone });
+      if (normalizedPhone) orConditions.push({ phone: normalizedPhone });
       if (email) orConditions.push({ email });
 
       if (orConditions.length > 0) {
         const existingUser = await User.findOne({
           $or: orConditions,
+          role: 'driver',
           isDeleted: false
         });
 
         if (existingUser) {
-          throw new ApiError(400, 'A user with this phone or email already exists');
+          throw new ApiError(409, 'A user with this phone or email already exists');
         }
       }
 
-      const createdUser = await User.create({
-        phone,
-        email,
-        password,
-        role: 'driver',
-        status: 'active',
-        createdBy: actorId
-      });
+      let createdUser;
+      try {
+        createdUser = await User.create({
+          phone: normalizedPhone,
+          email,
+          password,
+          role: 'driver',
+          status: 'active',
+          createdBy: actorId
+        });
+      } catch (err) {
+        if (err?.code === 11000) {
+          throw new ApiError(409, 'A user with this phone or email already exists');
+        }
+        throw err;
+      }
       targetUserId = createdUser._id;
     }
 

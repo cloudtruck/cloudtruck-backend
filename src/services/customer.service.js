@@ -6,6 +6,7 @@ import AuditLog from '../models/auditLog.model.js';
 import NotificationService from './notification.service.js';
 import GSTVerificationService from './gstVerification.service.js';
 import ApiError from '../utils/ApiError.js';
+import { normalizePhone } from '../utils/phone.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -49,19 +50,24 @@ class CustomerService {
 
     // Staff/admin flow can create by phone/email if userId not provided.
     if (!resolvedTargetUserId && phone) {
-      let existingUser = await User.findOne({ phone, isDeleted: false });
-      if (existingUser && existingUser.role !== 'customer') {
-        throw new ApiError(400, 'Phone number already belongs to a non-customer user');
-      }
+      const normalizedPhone = normalizePhone(phone);
+      let existingUser = await User.findOne({ phone: normalizedPhone, role: 'customer', isDeleted: false });
 
       if (!existingUser) {
-        existingUser = await User.create({
-          phone,
-          email,
-          role: 'customer',
-          status: 'pending-verification',
-          createdBy: actorUserId
-        });
+        try {
+          existingUser = await User.create({
+            phone: normalizedPhone,
+            email,
+            role: 'customer',
+            status: 'pending-verification',
+            createdBy: actorUserId
+          });
+        } catch (err) {
+          if (err?.code === 11000) {
+            throw new ApiError(409, 'A customer with this phone number or email already exists');
+          }
+          throw err;
+        }
       }
 
       resolvedTargetUserId = existingUser._id;
@@ -83,7 +89,7 @@ class CustomerService {
     // Check if customer profile already exists
     const existingCustomer = await Customer.findOne({ user: resolvedTargetUserId });
     if (existingCustomer) {
-      throw new ApiError(400, 'Customer profile already exists');
+      throw new ApiError(409, 'Customer profile already exists');
     }
 
     // Verify GST number is unique if provided

@@ -3,6 +3,13 @@ import * as otpService from '../services/otp.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
+import jwt from 'jsonwebtoken';
+import {
+  cookieScopeForRole,
+  refreshCookieName,
+  setAuthCookies,
+  clearAuthCookies
+} from '../utils/authCookies.js';
 
 /**
  * Send OTP
@@ -39,56 +46,17 @@ export const resendOTP = asyncHandler(async (req, res) => {
 export const verifyOTP = asyncHandler(async (req, res) => {
   const { phone, otp, role, deviceInfo } = req.body;
 
-  console.log('[verifyOTP] raw body:', JSON.stringify(req.body));
-  console.log('[verifyOTP] phone:', phone, '| otp:', otp, '| role:', role);
-
   const verification = await otpService.verifyOTP(phone, otp);
 
-  console.log('[verifyOTP] MSG91 result:', JSON.stringify(verification));
-
   if (!verification.success) {
-    console.log('[verifyOTP] OTP verification failed:', verification.message);
-    throw new ApiError(401, verification.message || 'Invalid OTP');
+    throw new ApiError(400, verification.message || 'Invalid OTP');
   }
 
-  console.log('[verifyOTP] OTP verified, calling mobileLogin...');
   // If verification successful, perform login
   const result = await AuthService.mobileLogin(phone, role, deviceInfo);
-  console.log('[verifyOTP] mobileLogin success, user id:', result?.user?._id);
 
-  // Set tokens in cookies
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
-  };
-
-  res.cookie('accessToken', result.accessToken, cookieOptions);
-  res.cookie('refreshToken', result.refreshToken, cookieOptions);
-
-  return res.status(200).json(
-    new ApiResponse(200, result, 'Login successful')
-  );
-});
-
-/**
- * Mobile Login (Legacy/Direct)
- * POST /api/v1/auth/login/mobile
- */
-export const mobileLogin = asyncHandler(async (req, res) => {
-  const { phone, role, deviceInfo } = req.body;
-
-  const result = await AuthService.mobileLogin(phone, role, deviceInfo);
-
-  // Set tokens in cookies
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
-  };
-
-  res.cookie('accessToken', result.accessToken, cookieOptions);
-  res.cookie('refreshToken', result.refreshToken, cookieOptions);
+  // Set tokens in cookies (the refresh cookie is scoped per app, see utils/authCookies.js)
+  setAuthCookies(res, result, result.user?.role);
 
   return res.status(200).json(
     new ApiResponse(200, result, 'Login successful')
@@ -104,15 +72,8 @@ export const staffLogin = asyncHandler(async (req, res) => {
 
   const result = await AuthService.staffLogin(email, password, deviceInfo);
 
-  // Set tokens in cookies
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
-  };
-
-  res.cookie('accessToken', result.accessToken, cookieOptions);
-  res.cookie('refreshToken', result.refreshToken, cookieOptions);
+  // Set tokens in cookies (the refresh cookie is scoped per app, see utils/authCookies.js)
+  setAuthCookies(res, result, result.user?.role);
 
   return res.status(200).json(
     new ApiResponse(200, result, 'Login successful')
@@ -139,19 +100,19 @@ export const registerStaff = asyncHandler(async (req, res) => {
  * POST /api/v1/auth/refresh-token
  */
 export const refreshAccessToken = asyncHandler(async (req, res) => {
-  const refreshToken = req.cookies?.refreshToken || req.body.refreshToken;
+  const { scope } = req.body || {};
+
+  // A web app that sends its scope only ever uses its own scoped cookie: never the legacy shared
+  // cookie, another app's cookie or a body token. Mobile apps / old clients send no scope.
+  const refreshToken = scope
+    ? req.cookies?.[refreshCookieName(scope)]
+    : req.cookies?.refreshToken || req.body?.refreshToken;
 
   const result = await AuthService.refreshAccessToken(refreshToken);
 
-  // Set new tokens in cookies (Rotation)
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days for refresh token
-  };
-
-  res.cookie('accessToken', result.accessToken, cookieOptions);
-  res.cookie('refreshToken', result.refreshToken, cookieOptions);
+  // Set new tokens in cookies (Rotation); the role comes from the access token we just minted
+  const role = jwt.decode(result.accessToken)?.role;
+  setAuthCookies(res, result, role);
 
   return res.status(200).json(
     new ApiResponse(200, result, 'Token refreshed successfully')
@@ -164,13 +125,13 @@ export const refreshAccessToken = asyncHandler(async (req, res) => {
  */
 export const logout = asyncHandler(async (req, res) => {
   const userId = req.user._id;
-  const refreshToken = req.cookies?.refreshToken || req.body.refreshToken;
+  const scope = cookieScopeForRole(req.user.role);
+  const refreshToken =
+    req.cookies?.[refreshCookieName(scope)] || req.cookies?.refreshToken || req.body.refreshToken;
 
   await AuthService.logout(userId, refreshToken);
 
-  // Clear cookies
-  res.clearCookie('accessToken');
-  res.clearCookie('refreshToken');
+  clearAuthCookies(res, req.user.role);
 
   return res.status(200).json(
     new ApiResponse(200, null, 'Logout successful')
@@ -186,9 +147,7 @@ export const logoutAllDevices = asyncHandler(async (req, res) => {
 
   await AuthService.logoutAllDevices(userId);
 
-  // Clear cookies
-  res.clearCookie('accessToken');
-  res.clearCookie('refreshToken');
+  clearAuthCookies(res, req.user.role);
 
   return res.status(200).json(
     new ApiResponse(200, null, 'Logged out from all devices')

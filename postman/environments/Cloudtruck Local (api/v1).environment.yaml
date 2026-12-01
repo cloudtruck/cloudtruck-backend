@@ -1,7 +1,7 @@
 name: Cloudtruck Local (api/v1)
 values:
   - key: baseUrl
-    value: https://cloudtruck-backend.onrender.com/api/v1
+    value: https://server.cloudtruck.in/api/v1
     enabled: true
   - key: accessToken
     value: ""

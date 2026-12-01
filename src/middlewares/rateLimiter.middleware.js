@@ -3,6 +3,7 @@ import { RedisStore } from 'rate-limit-redis';
 import redisClient from '../config/redis.js';
 import ApiError from '../utils/ApiError.js';
 import jwt from 'jsonwebtoken';
+import { normalizePhone } from '../utils/phone.js';
 
 /**
  * Custom key generator for rate limiter
@@ -65,6 +66,18 @@ const handler = (req, res) => {
     429, 
     'Too many requests from this IP/user, please try again later'
   );
+};
+
+/**
+ * Builds a 429 handler with an OTP-specific message and retry timing.
+ */
+const otpRateLimitHandler = (message) => (req) => {
+  const resetTime = req.rateLimit?.resetTime;
+  const resetMs = resetTime ? new Date(resetTime).getTime() - Date.now() : NaN;
+  const retry = Number.isFinite(resetMs)
+    ? ` Try again in ${Math.max(1, Math.ceil(resetMs / 60000))} minute(s).`
+    : '';
+  throw new ApiError(429, `${message}${retry}`);
 };
 
 /**
@@ -135,17 +148,36 @@ export const authLimiter = rateLimit({
  * Very strict to prevent SMS bombing
  * Limits: 3 requests per hour per phone number
  */
+const otpPhoneKey = (prefix) => (req) => {
+  const phone = normalizePhone(req.body?.phone || req.query?.phone);
+  return phone ? `${prefix}${phone}` : (req.ip || req.connection.remoteAddress);
+};
+
+const envInt = (name, fallback) => {
+  const n = parseInt(process.env[name], 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
 export const otpLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 3, // Limit each phone to 3 OTP requests per hour
+  windowMs: envInt('OTP_SEND_WINDOW_MS', 60 * 60 * 1000), // default 1 hour
+  limit: () => envInt('OTP_SEND_LIMIT', 3), // default 3 per window, read per request
   message: 'Too many OTP requests for this phone number, please try again later',
-  keyGenerator: (req) => {
-    // Use phone number from request body
-    const phone = req.body?.phone || req.query?.phone;
-    return phone ? `phone:${phone}` : (req.ip || req.connection.remoteAddress);
-  },
-  handler,
+  keyGenerator: otpPhoneKey('otp:send:'),
+  handler: otpRateLimitHandler('Too many OTP requests for this number. Please try again later.'),
   store: createRedisStore('rl:otp:')
+});
+
+/**
+ * OTP Verify Rate Limiter
+ * Limits: 5 verify attempts per 15 minutes per phone number
+ */
+export const otpVerifyLimiter = rateLimit({
+  windowMs: envInt('OTP_VERIFY_WINDOW_MS', 15 * 60 * 1000), // default 15 minutes
+  limit: () => envInt('OTP_VERIFY_LIMIT', 5), // default 5 per window, read per request
+  message: 'Too many OTP verification attempts for this phone number, please try again later',
+  keyGenerator: otpPhoneKey('otp:verify:'),
+  handler: otpRateLimitHandler('Too many incorrect attempts. Please try again in a few minutes.'),
+  store: createRedisStore('rl:otp-verify:')
 });
 
 /**
@@ -230,6 +262,7 @@ export default {
   globalLimiter,
   authLimiter,
   otpLimiter,
+  otpVerifyLimiter,
   uploadLimiter,
   paymentLimiter,
   apiLimiter,

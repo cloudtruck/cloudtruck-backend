@@ -49,7 +49,7 @@ describe('User model - phone normalization', function() {
 
   it('findByPhone normalizes input and matches a normalized stored user', async function() {
     const user = await User.create({ role: 'customer', phone: '918459727009' });
-    const found = await User.findByPhone('+91 8459-727009');
+    const found = await User.findByPhone('+91 8459-727009', 'customer');
     expect(found).to.not.be.null;
     expect(found._id.toString()).to.equal(user._id.toString());
   });

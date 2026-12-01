@@ -1,9 +1,15 @@
 import axios from 'axios';
+import { normalizePhone } from '../utils/phone.js';
 
 // MSG91 API Configuration
 const MSG91_AUTH_KEY = process.env.MSG91_AUTH_KEY;
 const MSG91_TEMPLATE_ID = process.env.MSG91_TEMPLATE_ID || '699c177a2f10b82ae90a1542';
 const MSG91_BASE_URL = 'https://control.msg91.com/api/v5/otp';
+
+// The fixed-OTP (1234) bypass and the fake "OTP sent" fallback exist for local development only.
+// A missing MSG91 key must NOT enable it: outside NODE_ENV=development a failing or unconfigured
+// MSG91 has to fail loudly instead of letting anyone log in with 1234.
+const isDevBypassEnabled = () => process.env.NODE_ENV === 'development';
 
 /**
  * Generate a random 6-digit OTP
@@ -18,26 +24,7 @@ export const generateOTP = () => {
  * @param {string} phoneNumber - Phone number (can be with or without country code)
  * @returns {string} Formatted phone number with country code
  */
-export const formatPhoneNumber = (phoneNumber) => {
-  // Remove any non-numeric characters except +
-  let cleaned = phoneNumber.replace(/[^\d+]/g, '');
-  
-  // If it doesn't start with +, assume India and add +91
-  if (!cleaned.startsWith('+')) {
-    // If it's 10 digits, it's likely Indian number without country code
-    if (cleaned.length === 10) {
-      cleaned = '+91' + cleaned;
-    } else if (cleaned.length === 12 && cleaned.startsWith('91')) {
-      // If it starts with 91 but no +, add it
-      cleaned = '+' + cleaned;
-    } else {
-      // Default to adding +91
-      cleaned = '+91' + cleaned;
-    }
-  }
-  
-  return cleaned;
-};
+export const formatPhoneNumber = (phoneNumber) => `+${normalizePhone(phoneNumber)}`;
 
 /**
  * Send OTP via MSG91 service
@@ -91,7 +78,7 @@ export const sendOTP = async (phoneNumber, otp = null) => {
     }
   } catch (error) {
     // Development Fallback: If MSG91 fails or keys are missing, allow bypass in dev mode
-    if (process.env.NODE_ENV === 'development' || !MSG91_AUTH_KEY) {
+    if (isDevBypassEnabled()) {
       const formattedPhone = formatPhoneNumber(phoneNumber).replace('+', '');
       console.log(`[DEV FALLBACK] MSG91 failed (${error.message}). Allowing bypass for ${formattedPhone}. Use 1234 to verify.`);
       return {
@@ -153,7 +140,7 @@ export const verifyOTP = async (phoneNumber, otp) => {
       };
     } else {
       // Fallback for DEV mode on verification failure
-      if (process.env.NODE_ENV === 'development' || !MSG91_AUTH_KEY) {
+      if (isDevBypassEnabled()) {
         if (otp === '1234') {
           return {
             success: true,
@@ -168,7 +155,7 @@ export const verifyOTP = async (phoneNumber, otp) => {
     }
   } catch (error) {
     // Development Fallback: Allow 1234 in dev mode if MSG91 fails or is missing
-    if (process.env.NODE_ENV === 'development' || !MSG91_AUTH_KEY) {
+    if (isDevBypassEnabled()) {
       if (otp === '1234') {
         return {
           success: true,

@@ -63,3 +63,69 @@
 2026-03-20 | cloudTruckTrucker | src/routes/TabNavigation/TabNavigation.js | Fix MEDIUM: gate TabNavigation with personaReady flag — shows ActivityIndicator until persona is resolved, preventing persona-dependent UI from rendering with stale data
 2026-03-20 | cloudTruckTrucker | src/screens/FindLoad/FindLoad.js | Fix LOW: add canFindLoad guard inside fetchLoads useEffect so API is never called for employees (previously only blocked at render, not at fetch)
 2026-03-20 | cloudTruckTrucker | src/screens/Supplier/SupplierFleetScreen.js, src/screens/Supplier/SupplierPayoutsScreen.js | Fix LOW: remove unused FONTS_FAMILY import from both supplier screens
+
+### 2026-11-30 — One phone number can hold multiple roles: identity is now (phone, role)
+
+#### Added
+- `src/utils/phone.js`: single `normalizePhone` used by login, OTP and the User model (bare 10-digit numbers get `91`).
+- `src/scripts/migrate-user-phone-role-index.js`, `npm run migrate:user-phone-role-index`, `MIGRATION-USER-PHONE-ROLE-INDEX.md`: dry-run by default, `--apply` refuses while duplicate (phone, role) or (email, role) groups exist, tolerates missing old indexes.
+- `src/middlewares/rateLimiter.middleware.js`: `otpLimiter` (send/resend, default 3/hour) and `otpVerifyLimiter` (verify, default 5/15 min), keyed on the normalized phone; overridable via `OTP_SEND_LIMIT`, `OTP_SEND_WINDOW_MS`, `OTP_VERIFY_LIMIT`, `OTP_VERIFY_WINDOW_MS`. Now mounted on `/auth/otp/*`.
+- Tests: `user.phoneRole`, `auth.mobileLogin.dualRole`, `phone.util`, `customer/driver/supplier.dualRole`, `otp.rateLimit`, `auth.loginMobile.removed`, `user.emptyPhone` specs.
+
+#### Changed
+- `src/models/user.model.js`: unique indexes are now `{phone, role}` and `{email, role}` (partial: string value, `isDeleted: false`); `findByPhone(phone, role)` requires a role; an empty/blank phone is stored as no phone.
+- `src/services/auth.service.js`: `mobileLogin` looks up `{phone, role}`; the "already registered with a different role" 403 is removed; FCM token is cleared on the same phone's other-role user at login; duplicate create returns 409.
+- `src/services/{customer,driver,supplier}.service.js`: duplicate checks scoped to the role; the supplier fleet driver-by-phone lookup only matches `role: 'driver'`; E11000 maps to 409. Duplicate driver creation and an existing customer profile now return 409 instead of 400.
+- `src/services/otp.service.js`: `formatPhoneNumber` uses the shared normalizer; numbers that are not 10 digits no longer get a forced `+91`.
+
+#### Fixed
+- The old index filter used `$ne: null`, which MongoDB rejects in partial indexes, so the old unique phone index was never built; replaced with `$type: 'string'`.
+- Supplier fleet lookup could attach a Driver profile to a customer's User.
+
+#### Removed
+- `POST /auth/login/mobile` (no OTP), its controller handler and `mobileLoginSchema`.
+
+#### Data (dev database, 2026-11-30)
+- Soft-deleted 11 duplicate test-driver users, cleared the empty phone on 3 staff users and the phone on one super-admin; applied the migration (dropped non-unique `email_1`).
+
+### 2026-11-30 — OTP error contract (400 for wrong OTP, specific 429 messages)
+
+#### Changed
+- `src/middlewares/rateLimiter.middleware.js`: `otpLimiter` and `otpVerifyLimiter` use their own handler throwing `ApiError(429)` with an OTP-specific message plus " Try again in N minute(s)." from `req.rateLimit.resetTime`. Keys, env vars and exports unchanged; other limiters keep the generic handler.
+
+#### Fixed
+- `src/controllers/auth.controller.js`: `verifyOTP` returns 400 (was 401) for a wrong/expired OTP, so apps and the website no longer treat it as an expired session.
+- Removed `verifyOTP` console.logs that printed the phone, OTP and MSG91 result.
+- Added `test/otp.errorContract.spec.js`.
+
+### 2026-11-30 — Limit the 1234 OTP bypass to development
+
+#### Changed
+- `src/services/otp.service.js`: the fixed-OTP (`1234`) bypass in verify and the fake "OTP sent (Dev Fallback)" in send are gated by a single `isDevBypassEnabled()` that is true only when `NODE_ENV === 'development'`. Before, a missing `MSG91_AUTH_KEY` also enabled it in any environment. Outside development a failing or unconfigured MSG91 now fails (send throws, verify returns `success: false`).
+
+#### Added
+- `test/otp.devBypass.spec.js`: 11 tests (production, test, staging and unset NODE_ENV never accept `1234` or fake a send; development still does; a real MSG91-confirmed OTP still works).
+
+### 2026-11-30 — Authorization header takes precedence over the accessToken cookie
+
+#### Fixed
+- `src/middlewares/auth.middleware.js`: `verifyJWT` and `optionalAuth` used `req.cookies.accessToken || Authorization`, so the role-agnostic cookie set by one web app (for example a customer OTP login) overrode the Bearer token another web app on the same API host (for example the admin dashboard) was sending. A new `getAccessToken(req)` prefers the `Authorization` header and falls back to the cookie only when no header is sent. A present-but-invalid Bearer token is rejected (401) and does not fall back to the cookie.
+
+#### Added
+- `test/auth.tokenPrecedence.spec.js`: header beats cookie; cookie-only and header-only still work; an invalid header does not fall back to the cookie; `optionalAuth` has the same precedence.
+
+### 2026-12-01 — Role-scoped refresh cookies
+
+#### Added
+- `src/utils/authCookies.js`: `cookieScopeForRole`, `refreshCookieName`, `setAuthCookies`, `clearAuthCookies`. Scopes: customer, driver, supplier, staff (staff = staff/internal/super-admin).
+- `test/auth.cookieScope.spec.js`: 9 tests (scoped cookies at login, cross-scope refresh is impossible, body token ignored when scope is sent, legacy flow without scope still works, logout clears both cookies, invalid scope returns 400).
+
+#### Changed
+- `src/controllers/auth.controller.js`: OTP verify, staff login and refresh set `refreshToken_<scope>` (httpOnly, `SameSite=Lax`, secure in production) and clear the legacy shared `refreshToken` cookie; `POST /auth/refresh-token` accepts an optional body `scope` and, when present, reads only that scope's cookie. Logout and logout-all clear the scoped and legacy cookies. The `accessToken` cookie is unchanged.
+- `src/validators/auth.validator.js`: `refreshTokenSchema` accepts an optional `scope`.
+
+#### Why
+www.cloudtruck.in, crm.cloudtruck.in and server.cloudtruck.in share one site, so the web apps shared one refresh cookie: a customer login overwrote the admin's refresh cookie and the admin's silent refresh then returned the customer's tokens (and vice versa).
+
+#### Deploy note
+Deploy the backend first, then the web apps. Browser sessions that exist at deploy time only hold the legacy cookie, so each web app asks the user to log in once.

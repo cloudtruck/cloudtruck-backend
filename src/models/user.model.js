@@ -1,11 +1,14 @@
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
+import { normalizePhone } from '../utils/phone.js';
 
 const userSchema = new mongoose.Schema({
   // Phone is required for customer/driver (OTP flow). Staff/internal users can be email/password only.
   phone: {
     type: String,
+    // An empty/blank phone means "no phone": never store '' (it would collide on the (phone, role) unique index).
+    set: (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     required: function requiredPhone() {
       return ['customer', 'driver', 'supplier'].includes(this.role);
     }
@@ -46,18 +49,27 @@ const userSchema = new mongoose.Schema({
   toObject: { virtuals: true }
 });
 
-// Unique phone but only when present and NOT deleted. Use partialFilterExpression to avoid sparse+unique pitfalls.
-userSchema.index(
-  { phone: 1 }, 
-  { 
-    unique: true, 
-    partialFilterExpression: { 
-      phone: { $exists: true, $ne: null },
-      isDeleted: false 
-    } 
+// One User per (phone, role), only when phone is a string and NOT deleted ($ne is unsupported in partial indexes).
+// The same phone may hold several roles (customer/driver/supplier).
+export const USER_PHONE_ROLE_INDEX = {
+  key: { phone: 1, role: 1 },
+  options: {
+    unique: true,
+    partialFilterExpression: {
+      phone: { $type: 'string' },
+      isDeleted: false
+    }
   }
-);
-userSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { email: { $exists: true, $ne: null } } });
+};
+export const USER_EMAIL_ROLE_INDEX = {
+  key: { email: 1, role: 1 },
+  options: {
+    unique: true,
+    partialFilterExpression: { email: { $type: 'string' }, isDeleted: false }
+  }
+};
+userSchema.index(USER_PHONE_ROLE_INDEX.key, USER_PHONE_ROLE_INDEX.options);
+userSchema.index(USER_EMAIL_ROLE_INDEX.key, USER_EMAIL_ROLE_INDEX.options);
 
 /* Virtual Fields */
 
@@ -147,9 +159,9 @@ userSchema.statics.findActive = function() {
 };
 
 // Find by phone
-userSchema.statics.findByPhone = function(phone) {
-  const normalized = phone ? String(phone).replace(/[\s\-]/g, '').replace(/^\+/, '') : phone;
-  return this.findOne({ phone: normalized, isDeleted: false });
+userSchema.statics.findByPhone = function(phone, role) {
+  if (!role) throw new Error('findByPhone requires a role');
+  return this.findOne({ phone: normalizePhone(phone), role, isDeleted: false });
 };
 
 // Find by email
@@ -163,7 +175,7 @@ userSchema.statics.findByEmail = function(email) {
 // Prevents duplicate accounts for the same number in different formats (+91..., 91..., raw 10-digit).
 userSchema.pre('save', function(next) {
   if (this.isModified('phone') && this.phone) {
-    this.phone = String(this.phone).replace(/[\s\-]/g, '').replace(/^\+/, '');
+    this.phone = normalizePhone(this.phone);
   }
   next();
 });

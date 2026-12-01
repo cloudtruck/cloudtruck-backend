@@ -6,6 +6,7 @@ import User from '../models/user.model.js';
 import Booking from '../models/booking.model.js';
 import AuditLog from '../models/auditLog.model.js';
 import ApiError from '../utils/ApiError.js';
+import { normalizePhone } from '../utils/phone.js';
 import cloudinary from '../config/cloudinary.js';
 
 class SupplierService {
@@ -34,18 +35,27 @@ class SupplierService {
 
     if (supplierType === 'company') {
       // Check phone not already in use
-      const existingUser = await User.findOne({ phone, isDeleted: false });
+      const normalizedPhone = normalizePhone(phone);
+      const existingUser = await User.findOne({ phone: normalizedPhone, role: 'supplier', isDeleted: false });
       if (existingUser) {
         throw new ApiError(409, 'Phone number already registered');
       }
 
-      const user = await User.create({
-        phone,
-        email,
-        role: 'supplier',
-        status: 'pending-verification',
-        createdBy: actorId,
-      });
+      let user;
+      try {
+        user = await User.create({
+          phone: normalizedPhone,
+          email,
+          role: 'supplier',
+          status: 'pending-verification',
+          createdBy: actorId,
+        });
+      } catch (err) {
+        if (err?.code === 11000) {
+          throw new ApiError(409, 'Phone number already registered');
+        }
+        throw err;
+      }
 
       const supplier = await Supplier.create({
         supplierType: 'company',
@@ -368,8 +378,8 @@ class SupplierService {
     if (driverId) {
       driver = await Driver.findById(driverId);
     } else if (phone) {
-      const cleanPhone = String(phone).replace(/\D/g, '');
-      let user = await User.findOne({ phone: cleanPhone, isDeleted: false });
+      const cleanPhone = normalizePhone(phone);
+      let user = await User.findOne({ phone: cleanPhone, role: 'driver', isDeleted: false });
 
       if (user) {
         driver = await Driver.findOne({ user: user._id, isDeleted: false });
@@ -377,11 +387,18 @@ class SupplierService {
 
       if (!driver) {
         if (!user) {
-          user = await User.create({
-            phone: cleanPhone,
-            role: 'driver',
-            status: 'active',
-          });
+          try {
+            user = await User.create({
+              phone: cleanPhone,
+              role: 'driver',
+              status: 'active',
+            });
+          } catch (err) {
+            if (err?.code === 11000) {
+              throw new ApiError(409, 'A driver with this phone number already exists');
+            }
+            throw err;
+          }
         }
         driver = await Driver.create({
           user: user._id,

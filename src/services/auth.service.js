@@ -6,6 +6,7 @@ import Staff from '../models/staff.model.js';
 import Permission from '../models/permission.model.js';
 import RefreshToken from '../models/refreshToken.model.js';
 import ApiError from '../utils/ApiError.js';
+import { normalizePhone } from '../utils/phone.js';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
@@ -15,13 +16,6 @@ dotenv.config();
  * Authentication Service
  * Handles user authentication, registration, and token management
  */
-// Normalize phone to digits-only with country code (e.g. "918459727003").
-// Strips leading +, spaces, dashes. Ensures no duplicates from format differences.
-const normalizePhone = (phone) => {
-  if (!phone) return phone;
-  return String(phone).replace(/[\s\-]/g, '').replace(/^\+/, '');
-};
-
 class AuthService {
   /**
    * Helper to calculate expiry date from string (e.g. '7d', '15m')
@@ -59,22 +53,31 @@ class AuthService {
 
       phone = normalizePhone(phone);
 
-      // Find or create user
-      let user = await User.findOne({ phone, isDeleted: false });
-
-      if (user && role && user.role !== role) {
-        throw new ApiError(403, `Mobile number is already registered with a different role (${user.role}). Please log in with the correct role.`);
-      }
+      // Find or create user (identity is phone + role)
+      let user = await User.findOne({ phone, role, isDeleted: false });
+      let created = false;
 
       if (!user) {
         // Create new user
-        user = await User.create({
-          phone,
-          role,
-          status: 'pending-verification',
-          fcmToken: deviceInfo.fcmToken
-        });
+        try {
+          user = await User.create({
+            phone,
+            role,
+            status: 'pending-verification',
+            fcmToken: deviceInfo.fcmToken
+          });
+          created = true;
+        } catch (err) {
+          if (err?.code !== 11000) throw err;
+          // Concurrent create for the same (phone, role): continue as login if it now exists
+          user = await User.findOne({ phone, role, isDeleted: false });
+          if (!user) {
+            throw new ApiError(409, 'An account with this phone number and role already exists');
+          }
+        }
+      }
 
+      if (created) {
         // Create corresponding profile based on role
         if (role === 'customer') {
           await Customer.create({
@@ -140,6 +143,14 @@ class AuthService {
           lastIp: deviceInfo.ipAddress
         };
         await user.save();
+      }
+
+      // A device token belongs to one role at a time: clear it from this phone's other roles
+      if (deviceInfo.fcmToken) {
+        await User.updateMany(
+          { phone, role: { $ne: role }, isDeleted: false, fcmToken: deviceInfo.fcmToken },
+          { $unset: { fcmToken: 1 } }
+        );
       }
 
       // Generate tokens

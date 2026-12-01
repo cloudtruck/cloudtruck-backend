@@ -31,6 +31,7 @@
     "seed:suppliers": "node --env-file .env src/scripts/seed-suppliers.js",
     "seed:suppliers:clean": "node --env-file .env src/scripts/seed-suppliers.js --clean",
     "fix:driver-availability": "node --env-file .env src/scripts/fix-driver-availability.js",
+    "migrate:user-phone-role-index": "node --env-file .env src/scripts/migrate-user-phone-role-index.js",
     "migrate:vehicle-owner": "node --env-file .env src/scripts/migrate-vehicle-owner.js",
     "test": "NODE_ENV=test mocha --exit --recursive test --timeout 10000"
   },

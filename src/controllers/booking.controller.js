@@ -1,5 +1,6 @@
 import BookingService from '../services/booking.service.js';
 import Driver from '../models/driver.model.js';
+import Supplier from '../models/supplier.model.js';
 import Booking from '../models/booking.model.js';
 import Vehicle from '../models/vehicle.model.js';
 import MasterData from '../models/masterData.model.js';
@@ -341,6 +342,13 @@ export const getAvailableLoads = asyncHandler(async (req, res) => {
     if (d) currentDriverId = d._id;
   } catch (_) { /* non-driver callers */ }
 
+  // Fleet owners (suppliers) see every open load; their interest is tracked under the supplier
+  let currentSupplierId = null;
+  if (req.user.role === 'supplier') {
+    const sup = await Supplier.findOne({ user: req.user._id, isDeleted: false }).select('_id').lean();
+    if (sup) currentSupplierId = sup._id;
+  }
+
   const result = await BookingService.getAvailableLoads({
     city,
     pickupCity,
@@ -362,9 +370,13 @@ export const getAvailableLoads = asyncHandler(async (req, res) => {
 
   const loads = docs.map(b => {
     const mapped = mapBooking(b);
-    const myEntry = currentDriverId
-      ? (b.interestedDrivers || []).find(e => String(e.driver ?? e) === String(currentDriverId))
-      : null;
+    const interests = b.interestedDrivers || [];
+    let myEntry = null;
+    if (currentDriverId) {
+      myEntry = interests.find(e => String(e.driver ?? e) === String(currentDriverId));
+    } else if (currentSupplierId) {
+      myEntry = interests.find(e => e.supplier && String(e.supplier) === String(currentSupplierId));
+    }
     mapped.alreadyInterested = !!myEntry;
     mapped.myOfferedPrice = myEntry?.offeredPrice ?? null;
     return mapped;
@@ -392,12 +404,19 @@ export const expressInterest = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const userId = req.user._id;
 
-  // Resolve driver profile ID from user
-  const driver = await Driver.findOne({ user: userId, isDeleted: false }).select('_id');
-  if (!driver) throw new ApiError(404, 'Driver profile not found');
-
   const { offeredPrice } = req.body;
-  await BookingService.expressInterest(id, driver._id, offeredPrice ?? null);
+
+  // A fleet owner bids as the supplier; everyone else bids as a driver
+  const supplier = req.user.role === 'supplier'
+    ? await Supplier.findOne({ user: userId, isDeleted: false }).select('_id')
+    : null;
+  if (supplier) {
+    await BookingService.expressInterest(id, supplier._id, 'supplier', offeredPrice ?? null);
+  } else {
+    const driver = await Driver.findOne({ user: userId, isDeleted: false }).select('_id');
+    if (!driver) throw new ApiError(404, 'Driver or supplier profile not found');
+    await BookingService.expressInterest(id, driver._id, 'driver', offeredPrice ?? null);
+  }
 
   return res.status(200).json(
     new ApiResponse(200, null, 'Interest submitted successfully')

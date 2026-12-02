@@ -6,10 +6,12 @@ import asyncHandler from '../utils/asyncHandler.js';
 
 /**
  * Normalize a Supplier document for API responses.
- * Masks bank account number to last 4 digits.
+ * Masks bank account number to last 4 digits, unless the caller is the owner
+ * viewing their own profile and passes `includeFullAccountNumber: true`.
  */
-export function mapSupplier(s) {
+export function mapSupplier(s, options = {}) {
   const obj = s.toObject ? s.toObject() : s;
+  const fullAccountNumber = options.includeFullAccountNumber === true;
   return {
     _id:                       obj._id,
     supplierType:              obj.supplierType,
@@ -32,7 +34,9 @@ export function mapSupplier(s) {
     bankDetails: obj.bankDetails
       ? {
           accountNumber: obj.bankDetails.accountNumber
-            ? `****${String(obj.bankDetails.accountNumber).slice(-4)}`
+            ? (fullAccountNumber
+                ? String(obj.bankDetails.accountNumber)
+                : `****${String(obj.bankDetails.accountNumber).slice(-4)}`)
             : null,
           ifscCode:          obj.bankDetails.ifscCode || null,
           accountHolderName: obj.bankDetails.accountHolderName || null,
@@ -196,6 +200,7 @@ export const getSupplierDashboard = asyncHandler(async (req, res) => {
 // Self-service: company owner views/edits own profile
 export const getMyProfile = asyncHandler(async (req, res) => {
   let supplier = await Supplier.findOne({ user: req.user._id, isDeleted: false })
+    .select('+bankDetails.accountNumber')
     .populate('user', 'phone email status')
     .populate('driver', 'name licenseNumber availability')
     .populate('verifiedBy', 'name');
@@ -209,13 +214,15 @@ export const getMyProfile = asyncHandler(async (req, res) => {
       createdBy: req.user._id,
     });
     supplier = await Supplier.findById(supplier._id)
+      .select('+bankDetails.accountNumber')
       .populate('user', 'phone email status')
       .populate('driver', 'name licenseNumber availability')
       .populate('verifiedBy', 'name');
   }
 
   if (!supplier) throw new ApiError(404, 'Supplier profile not found');
-  res.json(new ApiResponse(200, mapSupplier(supplier)));
+  // Owner-only endpoint: the full account number is returned so the app can pre-fill the edit form
+  res.json(new ApiResponse(200, mapSupplier(supplier, { includeFullAccountNumber: true })));
 });
 
 export const updateMyProfile = asyncHandler(async (req, res) => {

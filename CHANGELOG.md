@@ -129,3 +129,11 @@ www.cloudtruck.in, crm.cloudtruck.in and server.cloudtruck.in share one site, so
 
 #### Deploy note
 Deploy the backend first, then the web apps. Browser sessions that exist at deploy time only hold the legacy cookie, so each web app asks the user to log in once.
+
+### 2026-12-02 — Return full bank account number on the owner's own supplier profile
+
+#### Changed
+- `src/controllers/supplier.controller.js`: `mapSupplier(s, { includeFullAccountNumber })` — account number stays masked (`****1234`) by default; `GET /suppliers/my-profile` (supplier role only) now selects `bankDetails.accountNumber` (was `select: false`, so it came back `null`) and returns it unmasked so the app can pre-fill the edit form and mask it for display. All other endpoints (admin lists, update responses, bank-account CRUD) remain masked.
+
+#### Added
+- `test/supplier.mapSupplier.spec.js`: masking default, `array.map` safety, owner opt-in, null handling.

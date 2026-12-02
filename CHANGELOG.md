@@ -137,3 +137,16 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Added
 - `test/supplier.mapSupplier.spec.js`: masking default, `array.map` safety, owner opt-in, null handling.
+
+### 2026-12-02 — Owners can view loads and send interest; fix actorType bug
+
+#### Added
+- `src/routes/booking.routes.js`: `supplier` role allowed on `GET /bookings/available-loads` and `POST /bookings/:id/express-interest`.
+- `src/controllers/booking.controller.js`: `getAvailableLoads` resolves the caller's supplier (role `supplier`) and sets `alreadyInterested` / `myOfferedPrice` from the supplier's own interest entry; owners see all open loads (no fleet pre-filter).
+- `test/booking.interest.supplier.spec.js`: 6 tests (driver KYC gate reachable, supplier pending/verified/no-vehicle/no-profile, listing).
+
+#### Fixed
+- `expressInterest` controller passed `offeredPrice` in the `actorType` slot of `BookingService.expressInterest(bookingId, actorId, actorType, offeredPrice)`, so every driver call failed with "Invalid actorType". It now passes `'driver'` / `'supplier'` explicitly; role `supplier` bids as the supplier.
+
+#### Changed
+- `src/services/booking.service.js`: unverified-supplier message is now "Your company must be verified by an admin before you can express interest". Verification still gates sending interest, not viewing loads.

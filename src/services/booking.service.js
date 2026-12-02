@@ -1968,7 +1968,7 @@ class BookingService {
       const Supplier = (await import('../models/supplier.model.js')).default;
       const supplier = await Supplier.findOne({ _id: actorId, isDeleted: false, verificationStatus: 'verified' });
       if (!supplier) {
-        throw new ApiError(403, 'Supplier must be verified before expressing interest');
+        throw new ApiError(403, 'Your company must be verified by an admin before you can express interest');
       }
 
       // Check supplier has fleet vehicles matching truckType

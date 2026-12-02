@@ -46,7 +46,7 @@ router.get('/dashboard/ring-counts', verifyJWT, checkRole('staff', 'internal', '
 router.get('/', verifyJWT, validate(getBookingsQuerySchema), bookingController.getAllBookings);
 
 // Available loads for drivers (Fix 6) — must be BEFORE /:id to avoid path collision
-router.get('/available-loads', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(getAvailableLoadsQuerySchema), bookingController.getAvailableLoads);
+router.get('/available-loads', verifyJWT, checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'), validate(getAvailableLoadsQuerySchema), bookingController.getAvailableLoads);
 
 // Unloading trucks — trucks at destination whose drop city matches indent pickup city
 router.get('/unloading-trucks', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('booking', 'read'), validate(getUnloadingTrucksQuerySchema), bookingController.getUnloadingTrucks);
@@ -116,7 +116,7 @@ router.post(
 router.post(
   '/:id/express-interest',
   verifyJWT,
-  checkRole('driver', 'staff', 'internal', 'super-admin'),
+  checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'),
   bookingController.expressInterest
 );
 

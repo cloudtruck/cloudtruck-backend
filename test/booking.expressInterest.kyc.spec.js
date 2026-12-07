@@ -77,13 +77,14 @@ describe('BookingService.expressInterest without KYC or vehicle gates', function
     expect(saved.interestedDrivers).to.have.length(1);
   });
 
-  it('still blocks employee drivers, who work under their owner', async function () {
+  it('records interest for an employee driver the same way as an individual driver', async function () {
     const booking = await createOpenBooking();
     const driver = await createDriver({ driverRole: 'employee', kycStatus: 'pending' });
 
-    const err = await expectRejection(BookingService.expressInterest(booking._id, driver._id));
+    await BookingService.expressInterest(booking._id, driver._id);
 
-    expect(err.statusCode).to.equal(403);
+    const saved = await Booking.findById(booking._id);
+    expect(String(saved.interestedDrivers[0].driver)).to.equal(String(driver._id));
   });
 
   it('rejects a duplicate interest from the same driver with 409', async function () {

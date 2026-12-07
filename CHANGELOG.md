@@ -158,3 +158,11 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 - `src/services/booking.service.js` `expressInterest`: drivers and fleet owners (suppliers) can express interest without KYC, driver/supplier verification or a verified matching vehicle. Employee drivers still get 403; 404, closed-load 400 and 409 dedup are unchanged. Staff verify KYC and vehicle details at assignment.
 
 - `test/booking.expressInterest.kyc.spec.js`, `test/booking.interest.supplier.spec.js`: rewritten to expect interest to be recorded for pending, submitted, rejected and unverified profiles; employee 403 and dedup 409 still covered.
+
+### 2026-12-07 — Employee drivers can express interest
+
+#### Changed
+
+- `src/services/booking.service.js` `expressInterest`: employee drivers are no longer rejected with 403; they get the same behaviour as individual drivers.
+
+- `test/booking.expressInterest.kyc.spec.js`: employee case now expects interest to be recorded.

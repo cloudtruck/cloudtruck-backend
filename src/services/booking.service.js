@@ -1930,11 +1930,6 @@ class BookingService {
       const driver = await Driver.findById(actorId);
       if (!driver) throw new ApiError(404, 'Driver profile not found');
 
-      // Employees work under their owner; only individual drivers and fleet owners bid
-      if (driver.driverRole === 'employee') {
-        throw new ApiError(403, 'Employee drivers cannot express interest; your owner manages loads');
-      }
-
       // Dedup check — use .equals() for ObjectId comparison
       if (booking.interestedDrivers.some(e => e.driver && e.driver.equals(actorId))) {
         throw new ApiError(409, 'You have already expressed interest in this load');

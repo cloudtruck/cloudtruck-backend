@@ -47,7 +47,7 @@ async function getDeletionPolicy() {
 /**
  * Middleware factory: requireDeleteApproval(resource, resourceModel, getSnapshotFn?)
  *
- * If the requesting user is 'staff' AND the resource is in the org's deletionPolicy.requireApprovalFor:
+ * If the requesting user is 'staff' or 'internal' AND the resource is in the org's deletionPolicy.requireApprovalFor:
  *   - Creates a DeleteRequest document
  *   - Emits socket notifications to internal + super-admin roles
  *   - Returns 202 Accepted (does NOT execute the delete)
@@ -61,8 +61,8 @@ async function getDeletionPolicy() {
 export const requireDeleteApproval = (resource, modelName, getSnapshot = null) => {
   return async (req, res, next) => {
     try {
-      // Only intercept for 'staff' role — internal and super-admin delete directly
-      if (!req.user || req.user.role !== 'staff') {
+      // Intercept 'staff' and 'internal' (both go through approval); super-admin deletes directly
+      if (!req.user || !['staff', 'internal'].includes(req.user.role)) {
         return next();
       }
 

@@ -150,3 +150,11 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Changed
 - `src/services/booking.service.js`: unverified-supplier message is now "Your company must be verified by an admin before you can express interest". Verification still gates sending interest, not viewing loads.
+
+### 2026-12-07 — Express interest without KYC or vehicle
+
+#### Changed
+
+- `src/services/booking.service.js` `expressInterest`: drivers and fleet owners (suppliers) can express interest without KYC, driver/supplier verification or a verified matching vehicle. Employee drivers still get 403; 404, closed-load 400 and 409 dedup are unchanged. Staff verify KYC and vehicle details at assignment.
+
+- `test/booking.expressInterest.kyc.spec.js`, `test/booking.interest.supplier.spec.js`: rewritten to expect interest to be recorded for pending, submitted, rejected and unverified profiles; employee 403 and dedup 409 still covered.

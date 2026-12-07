@@ -41,48 +41,68 @@ async function expectRejection(promise) {
   throw new Error('Expected expressInterest to reject');
 }
 
-describe('BookingService.expressInterest KYC gate', function () {
+describe('BookingService.expressInterest without KYC or vehicle gates', function () {
   before(startTestDB);
   after(stopTestDB);
 
-  it('asks a driver who has not done KYC to complete it first', async function () {
+  it('records interest for a driver with pending KYC and no vehicle', async function () {
     const booking = await createOpenBooking();
     const driver = await createDriver({ kycStatus: 'pending', accountInfoStatus: 'pending' });
 
-    const err = await expectRejection(BookingService.expressInterest(booking._id, driver._id));
+    await BookingService.expressInterest(booking._id, driver._id);
 
-    expect(err.statusCode).to.equal(403);
-    expect(err.errors[0].code).to.equal('KYC_REQUIRED');
-    expect(err.message).to.match(/complete your KYC/i);
+    const saved = await Booking.findById(booking._id);
+    expect(saved.interestedDrivers).to.have.length(1);
+    expect(String(saved.interestedDrivers[0].driver)).to.equal(String(driver._id));
   });
 
-  it('asks a driver whose KYC was rejected to redo it', async function () {
+  it('records interest for a driver whose KYC was rejected', async function () {
     const booking = await createOpenBooking();
     const driver = await createDriver({ kycStatus: 'submitted', accountInfoStatus: 'rejected' });
 
-    const err = await expectRejection(BookingService.expressInterest(booking._id, driver._id));
+    await BookingService.expressInterest(booking._id, driver._id, 'driver', 9500);
 
-    expect(err.statusCode).to.equal(403);
-    expect(err.errors[0].code).to.equal('KYC_REQUIRED');
+    const saved = await Booking.findById(booking._id);
+    expect(saved.interestedDrivers).to.have.length(1);
+    expect(saved.interestedDrivers[0].offeredPrice).to.equal(9500);
   });
 
-  it('tells a driver with submitted KYC that it is under review', async function () {
+  it('records interest for a driver whose KYC is under review', async function () {
     const booking = await createOpenBooking();
     const driver = await createDriver({ kycStatus: 'submitted', accountInfoStatus: 'submitted' });
 
+    await BookingService.expressInterest(booking._id, driver._id);
+
+    const saved = await Booking.findById(booking._id);
+    expect(saved.interestedDrivers).to.have.length(1);
+  });
+
+  it('still blocks employee drivers, who work under their owner', async function () {
+    const booking = await createOpenBooking();
+    const driver = await createDriver({ driverRole: 'employee', kycStatus: 'pending' });
+
     const err = await expectRejection(BookingService.expressInterest(booking._id, driver._id));
 
     expect(err.statusCode).to.equal(403);
-    expect(err.errors[0].code).to.equal('KYC_UNDER_REVIEW');
   });
 
-  it('lets a verified driver past the KYC gate', async function () {
+  it('rejects a duplicate interest from the same driver with 409', async function () {
     const booking = await createOpenBooking();
-    const driver = await createDriver({ kycStatus: 'verified', accountInfoStatus: 'verified', isVerified: true });
+    const driver = await createDriver({ kycStatus: 'pending' });
+    await BookingService.expressInterest(booking._id, driver._id);
 
     const err = await expectRejection(BookingService.expressInterest(booking._id, driver._id));
 
-    // Next gate: no matching verified vehicle
+    expect(err.statusCode).to.equal(409);
+  });
+
+  it('rejects interest on a load that is no longer open with 400', async function () {
+    const booking = await createOpenBooking();
+    await Booking.updateOne({ _id: booking._id }, { status: 'assigned' });
+    const driver = await createDriver({ kycStatus: 'pending' });
+
+    const err = await expectRejection(BookingService.expressInterest(booking._id, driver._id));
+
     expect(err.statusCode).to.equal(400);
   });
 });

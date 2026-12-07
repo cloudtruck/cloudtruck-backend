@@ -197,3 +197,13 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Added
 
 - `test/supplier.fleetOwnership.spec.js`: supplier fleet truck is stored as `attached` with the supplier as owner.
+
+### 2026-12-07 — Driver-added trucks are market (attached), not Cloudtruck own
+
+#### Fixed
+
+- `src/services/vehicle.service.js` `addDriverTruck`: sets `ownershipType: 'attached'`. Previously the schema default `'own'` applied, so driver-added trucks appeared in the CRM Own tab. Existing driver-added trucks stored as `'own'` are not migrated by this change.
+
+#### Added
+
+- `test/driver.addTruckOwnership.spec.js`: driver-added truck is stored as `attached` with the driver as owner.

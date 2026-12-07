@@ -18,6 +18,8 @@ import logger from '../utils/logger.js';
 import { getRedisClient } from '../config/redis.js';
 import { addTrip as ftAddTrip } from './freighttiger.service.js';
 
+const STAFF_ROLES = ['staff', 'internal', 'super-admin'];
+
 const DASHBOARD_CACHE_TTL = 60; // seconds
 const DASHBOARD_CACHE_KEYS = [
   'dashboard:statusBreakdown',
@@ -702,6 +704,14 @@ class BookingService {
       .populate({ path: 'podDetails.receiverSignatureDocument', select: 'url fileType' })
       .populate({ path: 'loadingDocuments', select: 'url fileType originalName' })
       .populate({ path: 'otherDocuments', select: 'url fileType originalName' });
+
+    // Bidding tab in CRM needs bidder names/phones; other roles keep IDs only
+    // (drivers and customers must not see other bidders' contact details)
+    if (STAFF_ROLES.includes(userRole)) {
+      query = query
+        .populate({ path: 'interestedDrivers.driver', select: 'name user', populate: { path: 'user', select: 'phone' } })
+        .populate({ path: 'interestedDrivers.supplier', select: 'displayName phone' });
+    }
 
     const booking = await query;
 

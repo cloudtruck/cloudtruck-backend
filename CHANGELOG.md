@@ -166,3 +166,24 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 - `src/services/booking.service.js` `expressInterest`: employee drivers are no longer rejected with 403; they get the same behaviour as individual drivers.
 
 - `test/booking.expressInterest.kyc.spec.js`: employee case now expects interest to be recorded.
+
+### 2026-12-07 — CRM Bidding tab shows bidder details
+
+#### Added
+
+- `test/booking.interest.crm.spec.js`: staff sees bidder name, phone and offered price; driver callers get `null` name/phone.
+
+#### Changed
+
+- `src/services/booking.service.js` `getBookingById`: for `staff`, `internal` and `super-admin`, populates `interestedDrivers.driver` (name, user phone) and `interestedDrivers.supplier` (display name, phone). Other roles unchanged.
+- `src/controllers/booking.controller.js` `mapBooking`: `interestedDrivers` entries now return `driver` and `supplier` as ID strings plus `name`, `phone`, `offeredPrice`, `submittedAt`. Supplier entries previously returned the subdocument under `driver`; they now return `driver: null`.
+
+#### Fixed
+
+- CRM Bidding tab rendered dashes for bidder name and supplier price because the interest refs were never populated and the table read fields that did not exist.
+
+### 2026-12-07 — Bidder phone click-to-call
+
+#### Changed
+
+- Bidding tab (indents, lrs, invoices): bidder phone is a `tel:` link.

@@ -555,6 +555,8 @@ class SupplierService {
       capacity: { value: data.truckCapacity, unit: 'tons' },
       expiryDates: { insurance: new Date(data.insuranceExpiryDate) },
       bodyType,
+      // Supplier trucks are market trucks; 'own' is reserved for Cloudtruck's fleet
+      ownershipType: 'attached',
       ownerRef: { kind: 'Supplier', item: supplier._id },
       supplierOwner: supplier._id,
       driverPhoneNumber: data.driverPhoneNumber,

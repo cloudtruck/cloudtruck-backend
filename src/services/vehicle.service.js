@@ -160,6 +160,8 @@ class VehicleService {
       capacity: { value: data.truckCapacity, unit: 'tons' },
       expiryDates: { insurance: new Date(data.insuranceExpiryDate) },
       bodyType: VehicleService.deriveBodyType(data.truckType),
+      // Driver-added trucks belong to the driver; 'own' is reserved for Cloudtruck's fleet
+      ownershipType: 'attached',
       owner: driver._id,
       ownerRef: { kind: 'Driver', item: driver._id },
       driverPhoneNumber: data.driverPhoneNumber,

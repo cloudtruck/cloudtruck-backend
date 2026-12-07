@@ -59,6 +59,7 @@ export const getTruckTypes = asyncHandler(async (req, res) => {
 // Helper: normalize booking document to frontend Booking shape
 export const mapBooking = (b) => {
   const bk = b.toObject ? b.toObject() : b;
+  const idOf = (ref) => (ref ? String(ref._id ?? ref) : null);
   return {
     _id: bk._id,
     bookingId: bk.bookingId,
@@ -123,11 +124,19 @@ export const mapBooking = (b) => {
     podUploadedAt: bk.podUploadedAt || null,
     deliveredAt: bk.podDetails?.deliveredAt || (bk.statusHistory || []).find(h => h.status === 'delivered')?.timestamp || null,
     interestedCount: (bk.interestedDrivers || []).length,
-    interestedDrivers: (bk.interestedDrivers || []).map(e => ({
-      driver: e.driver ?? e,
-      offeredPrice: e.offeredPrice ?? null,
-      submittedAt: e.submittedAt ?? null,
-    })),
+    interestedDrivers: (bk.interestedDrivers || []).map(e => {
+      // Populated only for staff roles (see BookingService.getBookingById)
+      const driverDoc = e.driver && typeof e.driver === 'object' && 'name' in e.driver ? e.driver : null;
+      const supplierDoc = e.supplier && typeof e.supplier === 'object' && 'displayName' in e.supplier ? e.supplier : null;
+      return {
+        driver: idOf(e.driver),
+        supplier: idOf(e.supplier),
+        name: driverDoc?.name ?? supplierDoc?.displayName ?? null,
+        phone: driverDoc?.user?.phone ?? supplierDoc?.phone ?? null,
+        offeredPrice: e.offeredPrice ?? null,
+        submittedAt: e.submittedAt ?? null,
+      };
+    }),
     images: bk.cargoDocuments || bk.images || [],
     loadingDocuments: (bk.loadingDocuments || []).map(d => d?.url ? { _id: d._id, url: d.url, fileType: d.fileType } : null).filter(Boolean),
     otherDocuments: (bk.otherDocuments || []).map(d => d?.url ? { _id: d._id, url: d.url, fileType: d.fileType } : null).filter(Boolean),

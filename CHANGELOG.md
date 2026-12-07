@@ -150,3 +150,60 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Changed
 - `src/services/booking.service.js`: unverified-supplier message is now "Your company must be verified by an admin before you can express interest". Verification still gates sending interest, not viewing loads.
+
+### 2026-12-07 — Express interest without KYC or vehicle
+
+#### Changed
+
+- `src/services/booking.service.js` `expressInterest`: drivers and fleet owners (suppliers) can express interest without KYC, driver/supplier verification or a verified matching vehicle. Employee drivers still get 403; 404, closed-load 400 and 409 dedup are unchanged. Staff verify KYC and vehicle details at assignment.
+
+- `test/booking.expressInterest.kyc.spec.js`, `test/booking.interest.supplier.spec.js`: rewritten to expect interest to be recorded for pending, submitted, rejected and unverified profiles; employee 403 and dedup 409 still covered.
+
+### 2026-12-07 — Employee drivers can express interest
+
+#### Changed
+
+- `src/services/booking.service.js` `expressInterest`: employee drivers are no longer rejected with 403; they get the same behaviour as individual drivers.
+
+- `test/booking.expressInterest.kyc.spec.js`: employee case now expects interest to be recorded.
+
+### 2026-12-07 — CRM Bidding tab shows bidder details
+
+#### Added
+
+- `test/booking.interest.crm.spec.js`: staff sees bidder name, phone and offered price; driver callers get `null` name/phone.
+
+#### Changed
+
+- `src/services/booking.service.js` `getBookingById`: for `staff`, `internal` and `super-admin`, populates `interestedDrivers.driver` (name, user phone) and `interestedDrivers.supplier` (display name, phone). Other roles unchanged.
+- `src/controllers/booking.controller.js` `mapBooking`: `interestedDrivers` entries now return `driver` and `supplier` as ID strings plus `name`, `phone`, `offeredPrice`, `submittedAt`. Supplier entries previously returned the subdocument under `driver`; they now return `driver: null`.
+
+#### Fixed
+
+- CRM Bidding tab rendered dashes for bidder name and supplier price because the interest refs were never populated and the table read fields that did not exist.
+
+### 2026-12-07 — Bidder phone click-to-call
+
+#### Changed
+
+- Bidding tab (indents, lrs, invoices): bidder phone is a `tel:` link.
+
+### 2026-12-07 — Supplier fleet trucks are market (attached), not Cloudtruck own
+
+#### Fixed
+
+- `src/services/supplier.service.js` `createFleetVehicle`: sets `ownershipType: 'attached'`. Previously the schema default `'own'` applied, so supplier trucks appeared in the CRM Own tab. Existing supplier trucks stored as `'own'` are not migrated by this change.
+
+#### Added
+
+- `test/supplier.fleetOwnership.spec.js`: supplier fleet truck is stored as `attached` with the supplier as owner.
+
+### 2026-12-07 — Driver-added trucks are market (attached), not Cloudtruck own
+
+#### Fixed
+
+- `src/services/vehicle.service.js` `addDriverTruck`: sets `ownershipType: 'attached'`. Previously the schema default `'own'` applied, so driver-added trucks appeared in the CRM Own tab. Existing driver-added trucks stored as `'own'` are not migrated by this change.
+
+#### Added
+
+- `test/driver.addTruckOwnership.spec.js`: driver-added truck is stored as `attached` with the driver as owner.

@@ -18,6 +18,8 @@ import logger from '../utils/logger.js';
 import { getRedisClient } from '../config/redis.js';
 import { addTrip as ftAddTrip } from './freighttiger.service.js';
 
+const STAFF_ROLES = ['staff', 'internal', 'super-admin'];
+
 const DASHBOARD_CACHE_TTL = 60; // seconds
 const DASHBOARD_CACHE_KEYS = [
   'dashboard:statusBreakdown',
@@ -702,6 +704,14 @@ class BookingService {
       .populate({ path: 'podDetails.receiverSignatureDocument', select: 'url fileType' })
       .populate({ path: 'loadingDocuments', select: 'url fileType originalName' })
       .populate({ path: 'otherDocuments', select: 'url fileType originalName' });
+
+    // Bidding tab in CRM needs bidder names/phones; other roles keep IDs only
+    // (drivers and customers must not see other bidders' contact details)
+    if (STAFF_ROLES.includes(userRole)) {
+      query = query
+        .populate({ path: 'interestedDrivers.driver', select: 'name user', populate: { path: 'user', select: 'phone' } })
+        .populate({ path: 'interestedDrivers.supplier', select: 'displayName phone' });
+    }
 
     const booking = await query;
 
@@ -1909,9 +1919,13 @@ class BookingService {
   }
 
   /**
-   * Express driver interest in an available load (Fix 7)
+   * Express interest in an available load as an individual driver or fleet owner (Fix 7).
+   * KYC and vehicle details are NOT required to express interest; CloudTruck staff
+   * collect and verify them later, at assignment.
    * @param {string} bookingId - Booking ID
-   * @param {string} driverId - Driver profile ID
+   * @param {string} actorId - Driver or Supplier profile ID
+   * @param {'driver'|'supplier'} [actorType='driver']
+   * @param {number|null} [offeredPrice=null]
    * @returns {Promise<Object>} Updated booking
    */
   static async expressInterest(bookingId, actorId, actorType = 'driver', offeredPrice = null) {
@@ -1926,33 +1940,6 @@ class BookingService {
       const driver = await Driver.findById(actorId);
       if (!driver) throw new ApiError(404, 'Driver profile not found');
 
-      if (!driver.isVerified) {
-        // KYC is no longer collected at signup — individual drivers complete it from Profile
-        const kycIncomplete = [driver.kycStatus, driver.accountInfoStatus]
-          .some(status => status === 'pending' || status === 'rejected');
-        if (driver.driverRole === 'employee') {
-          throw new ApiError(403, 'Your profile must be verified by an admin before you can express interest');
-        }
-        if (kycIncomplete) {
-          throw new ApiError(403, 'Please complete your KYC from the Profile page before accepting trips',
-            [{ code: 'KYC_REQUIRED' }]);
-        }
-        throw new ApiError(403, 'Your KYC is under review. You can accept trips once an admin verifies it',
-          [{ code: 'KYC_UNDER_REVIEW' }]);
-      }
-
-      // Check if driver has a verified vehicle matching the load's truckType
-      const matchingVehicles = await Vehicle.find({
-        owner: actorId,
-        truckType: booking.truckTypeNeeded,
-        isDeleted: false,
-        verificationStatus: 'verified'
-      });
-
-      if (matchingVehicles.length === 0) {
-        throw new ApiError(400, `You do not have a verified ${booking.truckTypeNeeded} vehicle to carry this load`);
-      }
-
       // Dedup check — use .equals() for ObjectId comparison
       if (booking.interestedDrivers.some(e => e.driver && e.driver.equals(actorId))) {
         throw new ApiError(409, 'You have already expressed interest in this load');
@@ -1966,22 +1953,8 @@ class BookingService {
       });
     } else if (actorType === 'supplier') {
       const Supplier = (await import('../models/supplier.model.js')).default;
-      const supplier = await Supplier.findOne({ _id: actorId, isDeleted: false, verificationStatus: 'verified' });
-      if (!supplier) {
-        throw new ApiError(403, 'Your company must be verified by an admin before you can express interest');
-      }
-
-      // Check supplier has fleet vehicles matching truckType
-      const matchingVehicles = await Vehicle.find({
-        supplierOwner: actorId,
-        truckType: booking.truckTypeNeeded,
-        isDeleted: false,
-        verificationStatus: 'verified',
-      });
-
-      if (matchingVehicles.length === 0) {
-        throw new ApiError(400, `Your fleet does not have a verified ${booking.truckTypeNeeded} vehicle for this load`);
-      }
+      const supplier = await Supplier.findOne({ _id: actorId, isDeleted: false });
+      if (!supplier) throw new ApiError(403, 'Supplier profile not found');
 
       // Dedup check
       if (booking.interestedDrivers.some(e => e.supplier && e.supplier.equals(actorId))) {

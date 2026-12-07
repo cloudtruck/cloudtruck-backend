@@ -70,29 +70,33 @@ describe('Interest on available loads — supplier (owner) and driver', function
     ]);
   });
 
-  it('driver interest reaches the KYC gate instead of failing with "Invalid actorType"', async function () {
+  it('driver with pending KYC and no vehicle records interest (no KYC gate)', async function () {
     const booking = await createOpenBooking();
-    const { user } = await createDriverUser({ kycStatus: 'pending', accountInfoStatus: 'pending' });
-    const { err } = await run(expressInterest, { user, params: { id: String(booking._id) } });
-    expect(err, 'expected an error').to.exist;
-    expect(err.message).to.not.match(/actorType/i);
-    expect(err.message).to.match(/KYC/i);
+    const { user, driver } = await createDriverUser({ kycStatus: 'pending', accountInfoStatus: 'pending' });
+    const sent = await run(expressInterest, { user, params: { id: String(booking._id) } });
+    expect(sent.err, sent.err && sent.err.message).to.not.exist;
+    expect(sent.res.statusCode).to.equal(200);
+    const saved = await Booking.findById(booking._id);
+    expect(String(saved.interestedDrivers[0].driver)).to.equal(String(driver._id));
   });
 
-  it('a supplier whose verification is pending cannot send interest', async function () {
+  it('a supplier whose verification is pending can send interest (no verification gate)', async function () {
     const booking = await createOpenBooking();
-    const { user } = await createSupplierUser('pending');
-    const { err } = await run(expressInterest, { user, params: { id: String(booking._id) } });
-    expect(err.statusCode).to.equal(403);
-    expect(err.message).to.match(/verified/i);
+    const { user, supplier } = await createSupplierUser('pending');
+    const sent = await run(expressInterest, { user, params: { id: String(booking._id) } });
+    expect(sent.err, sent.err && sent.err.message).to.not.exist;
+    expect(sent.res.statusCode).to.equal(200);
+    const saved = await Booking.findById(booking._id);
+    expect(String(saved.interestedDrivers[0].supplier)).to.equal(String(supplier._id));
   });
 
-  it('a verified supplier without a matching verified vehicle gets a 400', async function () {
+  it('a verified supplier without a matching vehicle can still send interest (no vehicle gate)', async function () {
     const booking = await createOpenBooking('17ft');
-    const { user } = await createSupplierUser('verified');
-    const { err } = await run(expressInterest, { user, params: { id: String(booking._id) } });
-    expect(err.statusCode).to.equal(400);
-    expect(err.message).to.match(/verified 17ft vehicle/);
+    const { user, supplier } = await createSupplierUser('verified');
+    const sent = await run(expressInterest, { user, params: { id: String(booking._id) } });
+    expect(sent.err, sent.err && sent.err.message).to.not.exist;
+    const saved = await Booking.findById(booking._id);
+    expect(String(saved.interestedDrivers[0].supplier)).to.equal(String(supplier._id));
   });
 
   it('a user with neither a supplier nor a driver profile gets a 404', async function () {

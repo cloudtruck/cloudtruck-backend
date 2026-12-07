@@ -329,6 +329,24 @@ const permissions = [
   },
 
   // ============================================================================
+  // WALLET PERMISSIONS (driver payouts and credits)
+  // ============================================================================
+  {
+    key: 'payout.approve',
+    name: 'Approve Driver Payouts',
+    description: 'Approve or reject driver payout requests and view the payout queue',
+    resource: 'payout',
+    action: 'approve'
+  },
+  {
+    key: 'wallet.credit',
+    name: 'Credit Driver Wallet',
+    description: 'Credit driver wallets and view driver wallet balances',
+    resource: 'wallet',
+    action: 'credit'
+  },
+
+  // ============================================================================
   // TRACKING PERMISSIONS
   // ============================================================================
   {

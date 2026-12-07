@@ -117,7 +117,9 @@ const roleTemplates = [
       // Documents
       'document.read', 'document.create',
       // Notifications
-      'notification.read'
+      'notification.read',
+      // Driver payouts and wallet credits
+      'payout.approve', 'wallet.credit'
     ],
     isActive: true
   },

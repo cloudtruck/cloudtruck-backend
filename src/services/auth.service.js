@@ -304,7 +304,7 @@ class AuthService {
     }
 
     // Validate role
-    if (!['staff', 'internal', 'super-admin'].includes(role)) {
+    if (!['staff', 'internal'].includes(role)) {
       throw new ApiError(400, 'Invalid role for staff registration');
     }
 
@@ -586,17 +586,32 @@ class AuthService {
   }
 
   /**
+   * Only super-admin may block or unblock staff, internal, super-admin, or supplier accounts.
+   * Staff with staff.manage may still block customer and driver accounts.
+   * @param {{ role: string }} target - Account being blocked or unblocked
+   * @param {{ role: string }} caller - Authenticated user performing the action
+   */
+  static assertCanManageAccount(target, caller) {
+    const protectedRoles = ['staff', 'internal', 'super-admin', 'supplier'];
+    if (protectedRoles.includes(target.role) && caller.role !== 'super-admin') {
+      throw new ApiError(403, 'Only super-admin can block or unblock staff or supplier accounts');
+    }
+  }
+
+  /**
    * Block User Account
    * @param {string} userId - User ID to block
-   * @param {string} blockedBy - ID of user performing the action
+   * @param {{ role: string }} caller - Authenticated user performing the action
    * @returns {Promise<Object>} Updated user
    */
-  static async blockUser(userId, blockedBy) {
+  static async blockUser(userId, caller) {
     const user = await User.findById(userId);
 
     if (!user) {
       throw new ApiError(404, 'User not found');
     }
+
+    this.assertCanManageAccount(user, caller);
 
     user.status = 'blocked';
     await user.save();
@@ -610,14 +625,17 @@ class AuthService {
   /**
    * Unblock User Account
    * @param {string} userId - User ID to unblock
+   * @param {{ role: string }} caller - Authenticated user performing the action
    * @returns {Promise<Object>} Updated user
    */
-  static async unblockUser(userId) {
+  static async unblockUser(userId, caller) {
     const user = await User.findById(userId);
 
     if (!user) {
       throw new ApiError(404, 'User not found');
     }
+
+    this.assertCanManageAccount(user, caller);
 
     user.status = 'active';
     await user.save();

@@ -62,7 +62,7 @@ export const registerStaffSchema = z.object({
       .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
       .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
       .regex(/[0-9]/, 'Password must contain at least one number'),
-    role: z.enum(['staff', 'internal', 'super-admin']),
+    role: z.enum(['staff', 'internal']),
     name: z.string().min(2, 'Name must be at least 2 characters'),
     department: z.string().optional(),
     title: z.string().optional(),

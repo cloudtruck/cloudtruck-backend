@@ -187,3 +187,13 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Changed
 
 - Bidding tab (indents, lrs, invoices): bidder phone is a `tel:` link.
+
+### 2026-12-07 — Supplier fleet trucks are market (attached), not Cloudtruck own
+
+#### Fixed
+
+- `src/services/supplier.service.js` `createFleetVehicle`: sets `ownershipType: 'attached'`. Previously the schema default `'own'` applied, so supplier trucks appeared in the CRM Own tab. Existing supplier trucks stored as `'own'` are not migrated by this change.
+
+#### Added
+
+- `test/supplier.fleetOwnership.spec.js`: supplier fleet truck is stored as `attached` with the supplier as owner.

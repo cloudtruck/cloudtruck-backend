@@ -1191,7 +1191,7 @@ class BookingService {
     // If no staff profile, check if user is admin/super-admin
     if (!staff) {
       const user = await User.findById(userId);
-      if (user && ['super-admin', 'internal'].includes(user.role)) {
+      if (user && user.role === 'super-admin') {
         // Create an ad-hoc staff object for validation if they are admin
         staff = { user: userId, name: user.name || 'Admin' };
       }

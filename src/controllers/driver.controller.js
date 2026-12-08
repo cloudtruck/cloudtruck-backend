@@ -238,9 +238,9 @@ export const getAllDrivers = asyncHandler(async (req, res) => {
 export const updateDriver = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const updateData = req.body;
-  const userId = req.user._id;
+  const requester = { _id: req.user._id, role: req.user.role };
 
-  const driver = await DriverService.updateDriver(id, updateData, userId);
+  const driver = await DriverService.updateDriver(id, updateData, requester);
 
   return res.status(200).json(
     new ApiResponse(200, driver, 'Driver updated successfully')

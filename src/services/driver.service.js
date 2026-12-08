@@ -10,6 +10,7 @@ import DocumentService from './document.service.js';
 import NotificationService from './notification.service.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
 
 /**
  * Driver Service
@@ -347,15 +348,44 @@ class DriverService {
   }
 
   /**
+   * Ownership and bank-detail guards for updateDriver.
+   * - driver role: may only update the Driver doc whose `user` is the requester; never bankDetails.
+   * - bankDetails from staff/internal requires driver.update permission (super-admin bypasses).
+   * @param {Object} driver - Driver document already loaded
+   * @param {Object} updateData - Request body
+   * @param {{ _id: string, role: string }} requester
+   */
+  static async assertCanUpdateDriver(driver, updateData, requester) {
+    const touchesBank = updateData.bankDetails !== undefined;
+
+    if (requester.role === 'driver') {
+      if (String(driver.user) !== String(requester._id)) {
+        throw new ApiError(403, 'You can only update your own driver profile');
+      }
+      if (touchesBank) {
+        throw new ApiError(403, 'Bank details can only be updated by staff');
+      }
+      return;
+    }
+
+    if (touchesBank && requester.role !== 'super-admin') {
+      const allowed = await staffHasPermission(requester._id, 'driver', 'update');
+      if (!allowed) {
+        throw new ApiError(403, 'Missing permission to update driver bank details');
+      }
+    }
+  }
+
+  /**
    * Update driver profile
    * @param {string} driverId - Driver ID
    * @param {Object} updateData - Data to update
-   * @param {string} userId - User performing update
+   * @param {{ _id: string, role: string }} requester - Authenticated requester (req.user)
    * @returns {Promise<Object>} Updated driver
    */
-  static async updateDriver(driverId, updateData, userId) {
+  static async updateDriver(driverId, updateData, requester) {
     let driver = await Driver.findOne({ _id: driverId, isDeleted: false });
-    
+
     // Fallback if not found by primary id
     if (!driver) {
       driver = await Driver.findOne({ user: driverId, isDeleted: false });
@@ -365,6 +395,9 @@ class DriverService {
       throw new ApiError(404, 'Driver not found');
     }
 
+    await DriverService.assertCanUpdateDriver(driver, updateData, requester);
+
+    const userId = requester._id;
     const oldData = driver.toObject();
 
     // Update allowed fields

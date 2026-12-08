@@ -1,6 +1,8 @@
 import cloudinary from '../config/cloudinary.js';
 import Document from '../models/document.model.js';
+import mongoose from 'mongoose';
 import Booking from '../models/booking.model.js';
+import Customer from '../models/customer.model.js';
 import EwayBill from '../models/ewayBill.model.js';
 import Vehicle from '../models/vehicle.model.js';
 import Driver from '../models/driver.model.js';
@@ -11,6 +13,7 @@ import PDFService from './pdf.service.js';
 import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
 import { assertBookingAccess } from '../utils/bookingAccess.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
 
 class DocumentService {
   /**
@@ -131,7 +134,46 @@ class DocumentService {
   }
 
   /**
-   * Get documents by entity
+   * Get documents for an entity on behalf of a requester, enforcing read access.
+   * Booking: booking participant (or staff with document.read). Driver/customer: own profile only.
+   * Other entity kinds: staff with document.read only.
+   * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
+   * @param {String} entityType - Entity kind (booking, driver, customer, ...)
+   * @param {String} entityId - Entity ID
+   * @param {String} documentType - Optional filter by document type
+   * @returns {Promise<Array>}
+   */
+  static async getDocumentsForRequester(user, entityType, entityId, documentType = null) {
+    await DocumentService.#assertEntityAccess(user, entityType, entityId);
+    return this.getDocumentsByEntity(entityType, entityId, documentType);
+  }
+
+  static async #assertEntityAccess(user, entityType, entityId) {
+    if (user.role === 'super-admin') return;
+    if (DocumentService.#STAFF_ROLES.has(user.role)) {
+      if (await staffHasPermission(user._id, 'document', 'read')) return;
+      throw new ApiError(403, 'Access denied - Missing permission: read on document');
+    }
+
+    const kind = String(entityType).toLowerCase();
+    if (kind === 'booking') {
+      if (!mongoose.isValidObjectId(entityId)) throw new ApiError(404, 'Booking not found');
+      const booking = await Booking.findById(entityId).select('customer driver supplierEntity').lean();
+      if (!booking) throw new ApiError(404, 'Booking not found');
+      await assertBookingAccess(user, booking);
+      return;
+    }
+
+    const ownProfileModel = kind === 'driver' ? Driver : kind === 'customer' ? Customer : null;
+    if (ownProfileModel) {
+      const own = await ownProfileModel.findOne({ user: user._id, isDeleted: false }).select('_id').lean();
+      if (own && String(own._id) === String(entityId)) return;
+    }
+    throw new ApiError(403, 'Access denied');
+  }
+
+  /**
+   * Get documents by entity (no access check; callers must authorize first)
    * @param {String} entityType - Entity type
    * @param {String} entityId - Entity ID
    * @param {String} documentType - Optional filter by document type
@@ -454,16 +496,20 @@ class DocumentService {
   // Fields to select when populating document refs for customer-facing responses
   static #DOC_FIELDS = 'url format bytes uploadedAt';
 
-  // Bypass roles that skip ownership check
-  static #PRIVILEGED_ROLES = new Set(['staff', 'internal', 'super-admin', 'driver']);
+  // Staff roles read booking documents by permission, not by ownership
+  static #STAFF_ROLES = new Set(['staff', 'internal']);
 
   /**
-   * Verify booking ownership for a customer user.
-   * Staff/admin/driver bypass this check.
+   * Booking document access: super-admin passes; staff/internal need document.read;
+   * every other role must be a participant of the booking (customer, assigned driver, supplier).
    */
   static async #assertBookingAccess(booking, userId, userRole) {
-    if (DocumentService.#PRIVILEGED_ROLES.has(userRole)) return;
-    await assertBookingAccess(booking, userId);
+    if (userRole === 'super-admin') return;
+    if (DocumentService.#STAFF_ROLES.has(userRole)) {
+      if (await staffHasPermission(userId, 'document', 'read')) return;
+      throw new ApiError(403, 'Access denied - Missing permission: read on document');
+    }
+    await assertBookingAccess({ _id: userId, role: userRole }, booking);
   }
 
   /**

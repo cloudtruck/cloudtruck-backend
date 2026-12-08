@@ -275,7 +275,7 @@ export const getAllBookings = asyncHandler(async (req, res) => {
 
   const pagination = { page, limit, sort };
 
-  const result = await BookingService.getBookings(filters, pagination, {});
+  const result = await BookingService.getBookingsForRequester(req.user, filters, pagination);
 
   // Support multiple paginate shapes
   let docs = [];
@@ -639,9 +639,8 @@ export const getRingCounts = asyncHandler(async (req, res) => {
 export const cancelBooking = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { reason } = req.body;
-  const userId = req.user._id;
 
-  const booking = await BookingService.cancelBooking(id, userId, reason);
+  const booking = await BookingService.cancelBooking(id, req.user, reason);
 
   return res.status(200).json(
     new ApiResponse(200, booking, 'Booking cancelled successfully')

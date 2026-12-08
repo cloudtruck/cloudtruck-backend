@@ -18,6 +18,9 @@ const IMPLICIT_PERMISSIONS = {
     ['tracking', 'create'], ['tracking', 'read'],
     ['vehicle', 'read'],
   ],
+  supplier: [
+    ['booking', 'read'],
+  ],
 };
 
 function hasImplicitPermission(role, resource, action) {
@@ -71,8 +74,16 @@ export const requirePermission = (resource, action) => {
       throw new ApiError(403, `Access denied - Insufficient permissions for ${action} on ${resource}`);
     }
 
-    // For staff users, check permissions from database
-    if (user.role === 'staff') {
+    // Suppliers have implicit read access to bookings (no Staff record required)
+    if (user.role === 'supplier') {
+      if (hasImplicitPermission('supplier', resource, action)) {
+        return next();
+      }
+      throw new ApiError(403, `Access denied - Insufficient permissions for ${action} on ${resource}`);
+    }
+
+    // Staff and internal users: check permissions from database
+    if (user.role === 'staff' || user.role === 'internal') {
       try {
         // Find staff record with permissions
         const staff = await Staff.findOne({ user: user._id })

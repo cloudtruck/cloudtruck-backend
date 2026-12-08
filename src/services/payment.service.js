@@ -5,6 +5,7 @@ import Booking from '../models/booking.model.js';
 import Customer from '../models/customer.model.js';
 import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
 import NotificationService from './notification.service.js';
 
 const PHONEPE_CONFIG = {
@@ -528,6 +529,32 @@ class PaymentService {
 
     if (!payment) throw new ApiError(404, 'Payment not found');
     return payment;
+  }
+
+  /**
+   * Invoice download access: the owning customer, super-admin, or staff holding
+   * payment.read. Every other role (driver, supplier, other customers) is denied.
+   * @param {Object} payment - Payment (customer may be populated)
+   * @param {{ _id: string, role: string }} requester
+   */
+  static async assertCanDownloadInvoice(payment, requester) {
+    if (requester.role === 'super-admin') return;
+
+    if (requester.role === 'customer') {
+      const ownCustomer = await Customer.findOne({ user: requester._id }).select('_id').lean();
+      const paymentCustomerId = payment.customer?._id ?? payment.customer;
+      if (ownCustomer && paymentCustomerId && String(ownCustomer._id) === String(paymentCustomerId)) {
+        return;
+      }
+      throw new ApiError(403, 'You can only download invoices for your own payments');
+    }
+
+    if (requester.role === 'staff' || requester.role === 'internal') {
+      if (await staffHasPermission(requester._id, 'payment', 'read')) return;
+      throw new ApiError(403, 'Missing permission to download invoices');
+    }
+
+    throw new ApiError(403, 'Access denied');
   }
 }
 

@@ -299,6 +299,7 @@ export const downloadInvoice = asyncHandler(async (req, res) => {
   logger.info('Download invoice requested for ID:', { id });
 
   const payment = await PaymentService.getPaymentById(id);
+  await PaymentService.assertCanDownloadInvoice(payment, req.user);
   logger.info('Payment found for invoice:', { paymentId: payment._id });
 
   const orgSettings = await OrganizationSettings.getInstance();

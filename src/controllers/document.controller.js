@@ -25,7 +25,7 @@ export const getDocumentsByEntity = asyncHandler(async (req, res) => {
   const { entityType, entityId } = req.params;
   const { documentType } = req.query;
 
-  const documents = await DocumentService.getDocumentsByEntity(entityType, entityId, documentType);
+  const documents = await DocumentService.getDocumentsForRequester(req.user, entityType, entityId, documentType);
 
   return res.status(200).json(new ApiResponse(200, documents, 'Documents retrieved successfully'));
 });

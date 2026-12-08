@@ -207,3 +207,49 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Added
 
 - `test/driver.addTruckOwnership.spec.js`: driver-added truck is stored as `attached` with the driver as owner.
+
+### 2026-12-08 — RBAC Phase 3: ownership on records (C8–C12)
+
+#### Fixed
+
+- C8 `GET /bookings`: `src/services/booking.service.js` `getBookingsForRequester`. Customer, driver, and supplier lists are scoped to their own records. Client-supplied `customerId`/`driverId` cannot widen the scope. Staff and super-admin keep the unscoped list. `getBookings` gains a `supplierEntityId` filter.
+- C9 `POST /bookings/:id/cancel`: `cancelBooking(bookingId, user, reason)` allows the owning customer, super-admin, or staff/internal with `booking.cancel`. Other roles get 403.
+- C10 `PATCH /drivers/:id`: `src/services/driver.service.js` `updateDriver` takes the requester. A driver may update only their own profile and may not change `bankDetails`. Staff or internal changing `bankDetails` need `driver.update` (super-admin bypasses).
+- C11 `GET /documents/:entityType/:entityId` (and `/documents/booking/:id`): `DocumentService.getDocumentsForRequester`. Booking entities follow the booking participant rule. Driver and customer entities must be the requester's own profile. Other kinds need staff `document.read`. The `driver` role is removed from the booking-document bypass list, which previously let any driver read any booking's documents.
+- C12 `GET /payments/:id/invoice`: moved behind `verifyJWT`. `PaymentService.assertCanDownloadInvoice` allows the owning customer, super-admin, or staff/internal with `payment.read`. The PhonePe callback stays public.
+
+#### Changed
+
+- `src/utils/bookingAccess.js`: `assertBookingAccess(user, booking)` replaces `(booking, userId)`. Ownership covers the customer, the assigned driver, and the owning supplier. Staff roles are gated by their callers.
+- `src/utils/staffPermissions.js` (new): `staffHasPermission(userId, resource, action)` for service-level permission checks. `requirePermission` keeps its own lookup for now.
+- `src/services/document.service.js`: booking-document access uses the new helper. Staff and internal need `document.read`.
+
+#### Added
+
+- `test/bookingAccess.spec.js`: rewritten for the `(user, booking)` form, with driver, supplier, and staff cases.
+- `test/staffPermissions.spec.js`: helper unit tests.
+- `test/booking.listScope.spec.js` (C8), `test/booking.cancelAccess.spec.js` (C9), `test/document.entityAccess.spec.js` (C11), `test/driver.ownership.spec.js` (C10), `test/payment.invoice.access.spec.js` (C12).
+
+#### Test fixture changes
+
+- `test/setup.js`: test staff now hold `document.read`.
+- `test/internal.docBooking.spec.js`: the parity test gives internal a Staff record with `document.read`. Internal no longer bypasses document checks, so a bare internal user is denied.
+
+### 2026-12-08 — Booking visibility: open indents, company and individual supplier trips
+
+#### Changed
+
+- `src/utils/bookingAccess.js`: supplier trip access covers the company's own bookings and trips of drivers whose `supplierOwner` is that company. An individual supplier (a driver with a Supplier record) sees its own trips and trips booked to its supplier record. New `assertBookingReadable`: open indents (no driver assigned) are readable by every driver and supplier, and staff roles pass.
+- `src/services/booking.service.js`: `GET /bookings` list. Drivers see open indents and their own trips. Suppliers see open indents, their supplier-entity trips, and their employees' trips. Client filters narrow the list and cannot widen it. `getBookingById` uses `assertBookingReadable`, replacing the customer and driver checks. Suppliers were previously able to open any booking.
+- `src/middlewares/requirePermission.js`: suppliers get implicit `booking.read`. Role `internal` goes through the staff permission branch.
+- `src/routes/booking.routes.js`: `GET /bookings` requires `booking.read` for every role.
+- `src/scripts/seed-role-templates.js`: `booking.read` added to General Manager and System Administrator. The other templates already had it. Exports `roleTemplates`, and the seed runs only when the file is executed directly.
+
+#### Added
+
+- `test/booking.indentVisibility.spec.js`: list and detail visibility for employee drivers, company suppliers, other companies, individual suppliers, and customers.
+- `test/booking.listPermission.spec.js`: `booking.read` gate for staff, internal, supplier, and customer, plus a template check.
+
+#### Changed tests
+
+- `test/booking.listScope.spec.js`: assertions updated for open indents being visible to drivers and suppliers, and for `driverId` narrowing instead of replacing scope.

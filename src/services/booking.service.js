@@ -465,12 +465,6 @@ class BookingService {
   }
 
   /**
-   * Get bookings with filters and pagination
-   * @param {Object} filters - Query filters
-   * @param {Object} pagination - Pagination options
-   * @returns {Promise<Object>} Bookings with pagination
-   */
-  /**
    * List bookings on behalf of a requester (A1). Customer, driver, and supplier are scoped
    * to their own records, and client-supplied customerId/driverId/supplier filters cannot
    * widen that scope. Staff and super-admin keep the unscoped list.
@@ -519,6 +513,13 @@ class BookingService {
     }
   }
 
+  /**
+   * Get bookings with filters and pagination (no access check; use getBookingsForRequester for requests)
+   * @param {Object} filters - Query filters
+   * @param {Object} pagination - Pagination options
+   * @param {Object} [options] - { maskCustomer }
+   * @returns {Promise<Object>} Bookings with pagination
+   */
   static async getBookings(filters = {}, pagination = {}, options = {}) {
     const {
       customerId,

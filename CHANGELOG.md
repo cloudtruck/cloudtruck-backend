@@ -296,3 +296,15 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Added
 
 - `test/document.supplierAndById.spec.js`: document-by-id owner rule, company trip reads, cross-company denial, open-indent supplier reads.
+
+### 2026-12-08 — RBAC review follow-ups: JSDoc and decision record
+
+#### Changed
+
+- `src/services/booking.service.js`: fixed stacked JSDoc. `getBookings` documents itself (no access check; use `getBookingsForRequester` for requests). The duplicate block above it is removed.
+- `DECISIONS.md` (repo root): ADR-204 records the RBAC ownership rules for this branch, including the open driver question for open-indent documents.
+
+#### Verified, no change
+
+- The removed unauthenticated `GET /payments/:id/invoice` has no callers in the apps. The admin app uses the authenticated `/payments/:id/invoice`, which remains.
+- `DocumentService.getDocumentsByEntity` is still called internally by the POD/LR path, which is trusted.

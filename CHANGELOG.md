@@ -308,3 +308,24 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 - The removed unauthenticated `GET /payments/:id/invoice` has no callers in the apps. The admin app uses the authenticated `/payments/:id/invoice`, which remains.
 - `DocumentService.getDocumentsByEntity` is still called internally by the POD/LR path, which is trusted.
+
+### 2026-12-08 — Awarded indents are not open to other companies
+
+#### Fixed
+
+- An indent awarded to a company (`supplierEntity` set) with no driver was treated as open. Other companies could see its detail, its documents, and its place in the list. It is now visible only to the awarded company, and to that company's employee drivers and individual supplier record. Open indents are unchanged: no driver and no awarded company.
+- One definition, `isOpenIndentFor` in `src/utils/bookingAccess.js`, is used by detail reads, document reads, and list scope.
+
+#### Added
+
+- `test/booking.awardedIndent.spec.js`: another company is denied detail and documents and does not see the list entry; the awarded company still sees it.
+
+### 2026-12-08 — Drivers can read open-indent documents (approved)
+
+#### Changed
+
+- Documents of an open indent (no driver, no awarded company) are readable by drivers as well as suppliers, through the booking document routes and `GET /documents/:id`. Indents awarded to a company stay limited to that company and its employee drivers. The user approved this on 2026-12-08.
+
+#### Added
+
+- `test/booking.awardedIndent.spec.js`: an unaffiliated driver reads an open indent's documents (200), and is denied on an awarded indent (403).

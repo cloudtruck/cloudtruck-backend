@@ -15,7 +15,8 @@ const sameRef = (bookingRef, profileId) => {
 
 const refIdOf = (ref) => ref?._id ?? ref ?? null;
 
-const ownDriver = (user) => Driver.findOne({ user: user._id, isDeleted: false }).select('_id').lean();
+const ownDriver = (user) =>
+  Driver.findOne({ user: user._id, isDeleted: false }).select('_id supplierOwner').lean();
 const ownSupplier = (user) => Supplier.findOne({ user: user._id }).select('_id').lean();
 
 // Trip participation per role. Roles not listed (staff, internal, super-admin) have no
@@ -111,6 +112,33 @@ export const canViewTracking = async (user, booking) => {
 };
 
 /**
+ * Whether a driver or supplier sees the booking as an open indent: no driver assigned and
+ * either no company awarded (supplierEntity null) or the awarded company is the requester's own
+ * (a supplier, or a driver whose company or individual supplier record it is).
+ * Single definition for list scope, detail reads, and document reads.
+ * @param {{ _id: any, role: string }} user
+ * @param {{ driver?: any, supplierEntity?: any }} booking
+ * @returns {Promise<boolean>}
+ */
+export const isOpenIndentFor = async (user, booking) => {
+  if (refIdOf(booking.driver)) return false;
+  const awardedTo = refIdOf(booking.supplierEntity);
+  if (!awardedTo) return ['driver', 'supplier'].includes(user?.role);
+  if (user?.role === 'supplier') {
+    const supplier = await ownSupplier(user);
+    return !!supplier && sameRef(booking.supplierEntity, supplier._id);
+  }
+  if (user?.role === 'driver') {
+    const driver = await ownDriver(user);
+    if (!driver) return false;
+    if (driver.supplierOwner && sameRef(booking.supplierEntity, driver.supplierOwner)) return true;
+    const individual = await Supplier.findOne({ driver: driver._id }).select('_id').lean();
+    return !!individual && sameRef(booking.supplierEntity, individual._id);
+  }
+  return false;
+};
+
+/**
  * Detail read access for a booking.
  * - super-admin: always.
  * - staff and internal: need booking.read.
@@ -127,8 +155,7 @@ export const assertBookingReadable = async (user, booking) => {
     if (await staffHasPermission(user._id, 'booking', 'read')) return;
     throw new ApiError(403, 'Access denied - Missing permission: read on booking');
   }
-  const isOpenIndent = !refIdOf(booking.driver);
-  if (['driver', 'supplier'].includes(user?.role) && isOpenIndent) return;
+  if (['driver', 'supplier'].includes(user?.role) && (await isOpenIndentFor(user, booking))) return;
   await assertBookingAccess(user, booking);
 };
 

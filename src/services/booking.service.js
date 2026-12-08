@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
 import Supplier from '../models/supplier.model.js';
-import { assertBookingAccess, assertBookingReadable } from '../utils/bookingAccess.js';
+import { assertBookingAccess, assertBookingReadable, isOpenIndentFor } from '../utils/bookingAccess.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
 import Vehicle from '../models/vehicle.model.js';
 import Staff from '../models/staff.model.js';
@@ -490,9 +490,11 @@ class BookingService {
         return { ...filters, customerId: profile._id };
       }
       case 'driver': {
-        const profile = await Driver.findOne({ user: user._id, isDeleted: false }).select('_id').lean();
+        const profile = await Driver.findOne({ user: user._id, isDeleted: false }).select('_id supplierOwner').lean();
         if (!profile) throw new ApiError(404, 'Driver profile not found');
-        const visible = [{ driver: null }, { driver: profile._id }];
+        // Open indents: unawarded, or awarded to the driver's own company
+        const visible = [{ driver: null, supplierEntity: null }, { driver: profile._id }];
+        if (profile.supplierOwner) visible.push({ driver: null, supplierEntity: profile.supplierOwner });
         const individual = await Supplier.findOne({ driver: profile._id }).select('_id').lean();
         if (individual) visible.push({ supplierEntity: individual._id });
         return { ...filters, extraConditions: [{ $or: visible }] };
@@ -502,7 +504,7 @@ class BookingService {
         if (!profile) throw new ApiError(404, 'Supplier profile not found');
         const employees = await Driver.find({ supplierOwner: profile._id, isDeleted: false }).select('_id').lean();
         const visible = [
-          { driver: null },
+          { driver: null, supplierEntity: null },
           { supplierEntity: profile._id },
           { driver: { $in: employees.map((d) => d._id) } },
         ];

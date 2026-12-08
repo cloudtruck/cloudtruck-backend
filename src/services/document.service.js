@@ -12,7 +12,7 @@ import OrganizationSettings from '../models/organizationSettings.model.js';
 import PDFService from './pdf.service.js';
 import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
-import { assertBookingAccess } from '../utils/bookingAccess.js';
+import { assertBookingAccess, isOpenIndentFor } from '../utils/bookingAccess.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
 
 class DocumentService {
@@ -160,7 +160,7 @@ class DocumentService {
       if (!mongoose.isValidObjectId(entityId)) throw new ApiError(403, 'Access denied');
       const booking = await Booking.findById(entityId).select('customer driver supplierEntity vehicle').lean();
       if (!booking) throw new ApiError(404, 'Booking not found');
-      if (user.role === 'supplier' && !booking.driver) return; // open indent (approved)
+      if (['driver', 'supplier'].includes(user.role) && (await isOpenIndentFor(user, booking))) return; // open indent (approved)
       await assertBookingAccess(user, booking);
       return;
     }
@@ -525,7 +525,7 @@ class DocumentService {
       if (await staffHasPermission(userId, 'document', 'read')) return;
       throw new ApiError(403, 'Access denied - Missing permission: read on document');
     }
-    if (userRole === 'supplier' && !booking.driver) return; // open indent (approved)
+    if (['driver', 'supplier'].includes(userRole) && (await isOpenIndentFor({ _id: userId, role: userRole }, booking))) return; // open indent (approved)
     await assertBookingAccess({ _id: userId, role: userRole }, booking);
   }
 

@@ -21,8 +21,6 @@ logger.info('Payment routes initialized');
 // PhonePe callback (no auth required)
 router.post('/phonepe/callback', paymentController.phonePeCallback);
 
-router.get('/:id/invoice', paymentController.downloadInvoice);
-
 // All other routes require authentication
 router.use(verifyJWT);
 

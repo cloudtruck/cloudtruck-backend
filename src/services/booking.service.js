@@ -2,6 +2,9 @@ import Booking from '../models/booking.model.js';
 import mongoose from 'mongoose';
 import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
+import Supplier from '../models/supplier.model.js';
+import { assertBookingAccess, assertBookingReadable, isOpenIndentFor } from '../utils/bookingAccess.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
 import Vehicle from '../models/vehicle.model.js';
 import Staff from '../models/staff.model.js';
 import User from '../models/user.model.js';
@@ -462,15 +465,68 @@ class BookingService {
   }
 
   /**
-   * Get bookings with filters and pagination
+   * List bookings on behalf of a requester (A1). Customer, driver, and supplier are scoped
+   * to their own records, and client-supplied customerId/driverId/supplier filters cannot
+   * widen that scope. Staff and super-admin keep the unscoped list.
+   * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
+   * @param {Object} filters - Query filters from the request
+   * @param {Object} pagination - Pagination options
+   * @returns {Promise<Object>} Paginated result from getBookings
+   */
+  static async getBookingsForRequester(user, filters = {}, pagination = {}) {
+    const scoped = await BookingService.#scopeFiltersFor(user, filters);
+    return BookingService.getBookings(scoped, pagination, {});
+  }
+
+  static #UNSCOPED_ROLES = new Set(['staff', 'internal', 'super-admin']);
+
+  static async #scopeFiltersFor(user, filters) {
+    if (BookingService.#UNSCOPED_ROLES.has(user.role)) return filters;
+
+    switch (user.role) {
+      case 'customer': {
+        const profile = await Customer.findOne({ user: user._id, isDeleted: false }).select('_id').lean();
+        if (!profile) throw new ApiError(404, 'Customer profile not found');
+        return { ...filters, customerId: profile._id };
+      }
+      case 'driver': {
+        const profile = await Driver.findOne({ user: user._id, isDeleted: false }).select('_id supplierOwner').lean();
+        if (!profile) throw new ApiError(404, 'Driver profile not found');
+        // Open indents: unawarded, or awarded to the driver's own company
+        const visible = [{ driver: null, supplierEntity: null }, { driver: profile._id }];
+        if (profile.supplierOwner) visible.push({ driver: null, supplierEntity: profile.supplierOwner });
+        const individual = await Supplier.findOne({ driver: profile._id }).select('_id').lean();
+        if (individual) visible.push({ supplierEntity: individual._id });
+        return { ...filters, extraConditions: [{ $or: visible }] };
+      }
+      case 'supplier': {
+        const profile = await Supplier.findOne({ user: user._id }).select('_id').lean();
+        if (!profile) throw new ApiError(404, 'Supplier profile not found');
+        const employees = await Driver.find({ supplierOwner: profile._id, isDeleted: false }).select('_id').lean();
+        const visible = [
+          { driver: null, supplierEntity: null },
+          { supplierEntity: profile._id },
+          { driver: { $in: employees.map((d) => d._id) } },
+        ];
+        return { ...filters, extraConditions: [{ $or: visible }] };
+      }
+      default:
+        throw new ApiError(403, 'Access denied');
+    }
+  }
+
+  /**
+   * Get bookings with filters and pagination (no access check; use getBookingsForRequester for requests)
    * @param {Object} filters - Query filters
    * @param {Object} pagination - Pagination options
+   * @param {Object} [options] - { maskCustomer }
    * @returns {Promise<Object>} Bookings with pagination
    */
   static async getBookings(filters = {}, pagination = {}, options = {}) {
     const {
       customerId,
       driverId,
+      extraConditions,
       driverUnassigned,
       status,
       paymentStatus,
@@ -487,6 +543,7 @@ class BookingService {
     const { maskCustomer = false } = options;
 
     const query = { isDeleted: false };
+    if (extraConditions?.length) query.$and = [...extraConditions];
 
     if (bookingType) {
       const types = bookingType.split(',').map(t => t.trim()).filter(Boolean);
@@ -665,21 +722,12 @@ class BookingService {
       isDeleted: false
     });
 
-    // Resolve role-based identity to domain entities
-    let customerDocId = null;
-    let driverDocId = null;
-    if (userRole === 'customer') {
-      const customerDoc = await Customer.findOne({ user: userId, isDeleted: false }).select('_id');
-      if (!customerDoc) {
-        throw new ApiError(404, 'Customer profile not found');
-      }
-      customerDocId = customerDoc._id.toString();
-    } else if (userRole === 'driver') {
-      const driverDoc = await Driver.findOne({ user: userId, isDeleted: false }).select('_id');
-      if (!driverDoc) {
-        throw new ApiError(404, 'Driver profile not found');
-      }
-      driverDocId = driverDoc._id.toString();
+    // A missing customer or driver profile is a 404
+    if (userRole === 'customer' && !(await Customer.exists({ user: userId, isDeleted: false }))) {
+      throw new ApiError(404, 'Customer profile not found');
+    }
+    if (userRole === 'driver' && !(await Driver.exists({ user: userId, isDeleted: false }))) {
+      throw new ApiError(404, 'Driver profile not found');
     }
 
     // Privacy: Drivers should not see customer contact details
@@ -719,13 +767,8 @@ class BookingService {
       throw new ApiError(404, 'Booking not found');
     }
 
-    // Authorization check
-    if (userRole === 'customer' && booking.customer._id.toString() !== customerDocId) {
-      throw new ApiError(403, 'Access denied');
-    }
-    if (userRole === 'driver' && booking.driver?._id.toString() !== driverDocId) {
-      throw new ApiError(403, 'Access denied');
-    }
+    // Authorization: participants and, for drivers and suppliers, open indents
+    await assertBookingReadable({ _id: userId, role: userRole }, booking);
 
     return booking;
   }
@@ -1524,13 +1567,28 @@ class BookingService {
   }
 
   /**
+   * Cancellation (Q8): super-admin; the owning customer; or staff/internal with booking.cancel.
+   * @param {{ _id: any, role: string }} user - Requester
+   * @param {Object} booking - Booking document
+   */
+  static async #assertCanCancel(user, booking) {
+    if (user.role === 'super-admin') return;
+    if (user.role === 'customer') {
+      await assertBookingAccess(user, booking);
+      return;
+    }
+    if (['staff', 'internal'].includes(user.role) && await staffHasPermission(user._id, 'booking', 'cancel')) return;
+    throw new ApiError(403, 'Access denied - Missing permission: cancel on booking');
+  }
+
+  /**
    * Cancel booking
    * @param {string} bookingId - Booking ID
-   * @param {string} userId - User ID
+   * @param {{ _id: any, role: string }} user - Requester (req.user)
    * @param {string} reason - Cancellation reason
    * @returns {Promise<Object>} Updated booking
    */
-  static async cancelBooking(bookingId, userId, reason) {
+  static async cancelBooking(bookingId, user, reason) {
     const booking = await Booking.findOne({
       $or: [{ _id: bookingId }, { bookingId }],
       isDeleted: false
@@ -1539,6 +1597,8 @@ class BookingService {
     if (!booking) {
       throw new ApiError(404, 'Booking not found');
     }
+
+    await BookingService.#assertCanCancel(user, booking);
 
     // Check if cancellation is allowed
     if (['delivered', 'pod-received', 'closed', 'cancelled'].includes(booking.status)) {
@@ -1551,7 +1611,7 @@ class BookingService {
     booking.status = 'cancelled';
     booking.statusHistory.push({
       status: 'cancelled',
-      updatedBy: userId,
+      updatedBy: user._id,
       timestamp: new Date(),
       note: reason
     });
@@ -1628,7 +1688,7 @@ class BookingService {
 
     // Audit log
     await AuditLog.create({
-      user: userId,
+      user: user._id,
       action: 'CANCEL_BOOKING',
       entityType: 'booking',
       entityId: booking._id,

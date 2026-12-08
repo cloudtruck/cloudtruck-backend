@@ -7,8 +7,35 @@ import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
 import NotificationService from './notification.service.js';
 import Customer from '../models/customer.model.js';
+import { canViewTracking, isAssignedDriver } from '../utils/bookingAccess.js';
 
 class TrackingService {
+  /**
+   * Throws 404 when the booking is missing, 403 unless the requester may view its tracking
+   * (see canViewTracking). Called by the read controllers before reading tracking data.
+   * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
+   * @param {String} bookingId - Booking ID
+   * @returns {Promise<void>}
+   */
+  static async assertTrackingAccess(user, bookingId) {
+    const booking = await Booking.findById(bookingId).select('customer driver supplierEntity vehicle').lean();
+    if (!booking) throw new ApiError(404, 'Booking not found');
+    if (!(await canViewTracking(user, booking))) throw new ApiError(403, 'Access denied');
+  }
+
+  /**
+   * Throws 404 when the booking is missing, 403 unless the requester is the driver assigned
+   * to it. Called by the location controller before a GPS point is stored.
+   * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
+   * @param {String} bookingId - Booking ID
+   * @returns {Promise<void>}
+   */
+  static async assertAssignedDriver(user, bookingId) {
+    const booking = await Booking.findById(bookingId).select('driver').lean();
+    if (!booking) throw new ApiError(404, 'Booking not found');
+    if (!(await isAssignedDriver(user, booking))) throw new ApiError(403, 'Access denied');
+  }
+
   /**
    * Record GPS location
    * @param {String} bookingId - Booking ID

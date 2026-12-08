@@ -6,6 +6,7 @@ import { startTestDB, stopTestDB, app } from './setup.js';
 import User from '../src/models/user.model.js';
 import Booking from '../src/models/booking.model.js';
 import Driver from '../src/models/driver.model.js';
+import Customer from '../src/models/customer.model.js';
 import trackingSocketHandler from '../src/sockets/tracking.socket.js';
 
 describe('Tracking WebSocket Server', function () {
@@ -46,11 +47,13 @@ describe('Tracking WebSocket Server', function () {
       status: 'active'
     });
     customerToken = customerUser.generateAccessToken();
+    // Booking.customer references a Customer profile, not the User
+    const customerProfile = await Customer.create({ user: customerUser._id, companyName: 'Socket Owner Co' });
 
     // Create a booking — customer owns it, driver is assigned
     booking = await Booking.create({
       bookingId: 'BK-SOCKET-1',
-      customer: customerUser._id,
+      customer: customerProfile._id,
       driver: driverRecord._id,
       status: 'in-transit',
       pickup: { address: 'Origin', location: { type: 'Point', coordinates: [0, 0] } },

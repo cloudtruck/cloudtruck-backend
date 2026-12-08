@@ -4,6 +4,7 @@ import TrackingService from '../services/tracking.service.js';
 import Booking from '../models/booking.model.js';
 import Driver from '../models/driver.model.js';
 import logger from '../utils/logger.js';
+import { canViewTracking, isAssignedDriver } from '../utils/bookingAccess.js';
 
 /**
  * Tracking WebSocket Handler
@@ -47,18 +48,15 @@ export default function trackingSocketHandler(io) {
           return socket.emit('location:error', { success: false, message: 'Booking not found' });
         }
 
-        const driverRecord = booking.driver;
-        // If sender is a driver, verify they own the driver record for this booking
-        if (socket.user.role === 'driver') {
-          if (!driverRecord || driverRecord.user.toString() !== socket.user.id.toString()) {
-            return socket.emit('location:error', {
-              success: false,
-              message: 'Unauthorized: Driver not assigned to this booking'
-            });
-          }
+        // Only the driver assigned to this booking may send location updates
+        if (!(await isAssignedDriver(socket.user, booking))) {
+          return socket.emit('location:error', {
+            success: false,
+            message: 'Unauthorized: Driver not assigned to this booking'
+          });
         }
 
-        const driverId = socket.user.role === 'driver' ? driverRecord._id.toString() : data.driverId;
+        const driverId = booking.driver._id.toString();
 
         // Save to database
         const tracking = await TrackingService.recordLocation(
@@ -110,19 +108,13 @@ export default function trackingSocketHandler(io) {
       try {
         // Security check: Only the driver themselves or staff can join as driver
         if (socket.user.role === 'driver') {
-          const driverRecord = await Driver.findById(driverId);
-          if (!driverRecord) {
-            return socket.emit('location:error', { message: 'Driver record not found' });
-          }
-
-          const driverUserId = driverRecord.user.toString();
-          const socketUserId = socket.user.id || socket.user._id?.toString() || socket.user._id;
-
-          if (driverUserId !== socketUserId) {
+          const booking = await Booking.findById(bookingId).select('driver').lean();
+          const isBoundDriver = booking && String(booking.driver) === String(driverId);
+          if (!isBoundDriver || !(await isAssignedDriver(socket.user, booking))) {
             logger.warn('Driver authorization failed:', {
-              driverUserId,
-              socketUserId,
-              socketUser: socket.user
+              bookingId,
+              driverId,
+              socketId: socket.id
             });
             return socket.emit('location:error', { message: 'Unauthorized driver join' });
           }
@@ -171,29 +163,18 @@ export default function trackingSocketHandler(io) {
     socket.on('watcher:join', async ({ userId, bookingId, role }) => {
       try {
         // Bug 2 fix: verify the requesting user has access to this booking
-        const booking = await Booking.findById(bookingId).select('customer driver').lean();
+        const booking = await Booking.findById(bookingId)
+          .select('customer driver supplierEntity vehicle')
+          .lean();
         if (!booking) {
           return socket.emit('location:error', { message: 'Booking not found' });
         }
 
-        const requesterId = socket.user.id;
-        const userRole = socket.user.role;
-
-        const isStaff = ['staff', 'internal', 'super-admin'].includes(userRole);
-        const isCustomer = booking.customer?.toString() === requesterId;
-
-        // booking.driver is a Driver ObjectId, not a User ObjectId — look up via Driver.user
-        let isDriver = false;
-        if (userRole === 'driver' && booking.driver) {
-          const driverRecord = await Driver.findOne({ _id: booking.driver, user: requesterId }).lean();
-          isDriver = !!driverRecord;
-        }
-
-        if (!isStaff && !isCustomer && !isDriver) {
+        if (!(await canViewTracking(socket.user, booking))) {
           logger.warn('Unauthorized watcher:join attempt:', {
-            requesterId,
+            requesterId: socket.user.id,
             bookingId,
-            role: userRole,
+            role: socket.user.role,
             socketId: socket.id
           });
           return socket.emit('location:error', {
@@ -283,6 +264,26 @@ export default function trackingSocketHandler(io) {
      */
     socket.on('location:request', async ({ bookingId }) => {
       try {
+        const booking = await Booking.findById(bookingId)
+          .select('customer driver supplierEntity vehicle')
+          .lean();
+        if (!booking) {
+          return socket.emit('location:response', { success: false, message: 'Booking not found' });
+        }
+
+        if (!(await canViewTracking(socket.user, booking))) {
+          logger.warn('Unauthorized location:request attempt:', {
+            requesterId: socket.user.id,
+            bookingId,
+            role: socket.user.role,
+            socketId: socket.id
+          });
+          return socket.emit('location:response', {
+            success: false,
+            message: 'Unauthorized: You do not have access to this booking'
+          });
+        }
+
         const locationData = await TrackingService.getLastKnownLocation(bookingId);
 
         socket.emit('location:response', {

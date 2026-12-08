@@ -43,7 +43,7 @@ router.get('/dashboard/driver-stats', verifyJWT, checkRole('staff', 'internal', 
 router.get('/dashboard/ring-counts', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('booking', 'read'), bookingController.getRingCounts);
 
 // Common protected routes
-router.get('/', verifyJWT, validate(getBookingsQuerySchema), bookingController.getAllBookings);
+router.get('/', verifyJWT, requirePermission('booking', 'read'), validate(getBookingsQuerySchema), bookingController.getAllBookings);
 
 // Available loads for drivers (Fix 6) — must be BEFORE /:id to avoid path collision
 router.get('/available-loads', verifyJWT, checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'), validate(getAvailableLoadsQuerySchema), bookingController.getAvailableLoads);

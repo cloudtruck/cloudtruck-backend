@@ -207,3 +207,125 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Added
 
 - `test/driver.addTruckOwnership.spec.js`: driver-added truck is stored as `attached` with the driver as owner.
+
+### 2026-12-08 — RBAC Phase 3: ownership on records (C8–C12)
+
+#### Fixed
+
+- C8 `GET /bookings`: `src/services/booking.service.js` `getBookingsForRequester`. Customer, driver, and supplier lists are scoped to their own records. Client-supplied `customerId`/`driverId` cannot widen the scope. Staff and super-admin keep the unscoped list. `getBookings` gains a `supplierEntityId` filter.
+- C9 `POST /bookings/:id/cancel`: `cancelBooking(bookingId, user, reason)` allows the owning customer, super-admin, or staff/internal with `booking.cancel`. Other roles get 403.
+- C10 `PATCH /drivers/:id`: `src/services/driver.service.js` `updateDriver` takes the requester. A driver may update only their own profile and may not change `bankDetails`. Staff or internal changing `bankDetails` need `driver.update` (super-admin bypasses).
+- C11 `GET /documents/:entityType/:entityId` (and `/documents/booking/:id`): `DocumentService.getDocumentsForRequester`. Booking entities follow the booking participant rule. Driver and customer entities must be the requester's own profile. Other kinds need staff `document.read`. The `driver` role is removed from the booking-document bypass list, which previously let any driver read any booking's documents.
+- C12 `GET /payments/:id/invoice`: moved behind `verifyJWT`. `PaymentService.assertCanDownloadInvoice` allows the owning customer, super-admin, or staff/internal with `payment.read`. The PhonePe callback stays public.
+
+#### Changed
+
+- `src/utils/bookingAccess.js`: `assertBookingAccess(user, booking)` replaces `(booking, userId)`. Ownership covers the customer, the assigned driver, and the owning supplier. Staff roles are gated by their callers.
+- `src/utils/staffPermissions.js` (new): `staffHasPermission(userId, resource, action)` for service-level permission checks. `requirePermission` keeps its own lookup for now.
+- `src/services/document.service.js`: booking-document access uses the new helper. Staff and internal need `document.read`.
+
+#### Added
+
+- `test/bookingAccess.spec.js`: rewritten for the `(user, booking)` form, with driver, supplier, and staff cases.
+- `test/staffPermissions.spec.js`: helper unit tests.
+- `test/booking.listScope.spec.js` (C8), `test/booking.cancelAccess.spec.js` (C9), `test/document.entityAccess.spec.js` (C11), `test/driver.ownership.spec.js` (C10), `test/payment.invoice.access.spec.js` (C12).
+
+#### Test fixture changes
+
+- `test/setup.js`: test staff now hold `document.read`.
+- `test/internal.docBooking.spec.js`: the parity test gives internal a Staff record with `document.read`. Internal no longer bypasses document checks, so a bare internal user is denied.
+
+### 2026-12-08 — Booking visibility: open indents, company and individual supplier trips
+
+#### Changed
+
+- `src/utils/bookingAccess.js`: supplier trip access covers the company's own bookings and trips of drivers whose `supplierOwner` is that company. An individual supplier (a driver with a Supplier record) sees its own trips and trips booked to its supplier record. New `assertBookingReadable`: open indents (no driver assigned) are readable by every driver and supplier, and staff roles pass.
+- `src/services/booking.service.js`: `GET /bookings` list. Drivers see open indents and their own trips. Suppliers see open indents, their supplier-entity trips, and their employees' trips. Client filters narrow the list and cannot widen it. `getBookingById` uses `assertBookingReadable`, replacing the customer and driver checks. Suppliers were previously able to open any booking.
+- `src/middlewares/requirePermission.js`: suppliers get implicit `booking.read`. Role `internal` goes through the staff permission branch.
+- `src/routes/booking.routes.js`: `GET /bookings` requires `booking.read` for every role.
+- `src/scripts/seed-role-templates.js`: `booking.read` added to General Manager and System Administrator. The other templates already had it. Exports `roleTemplates`, and the seed runs only when the file is executed directly.
+
+#### Added
+
+- `test/booking.indentVisibility.spec.js`: list and detail visibility for employee drivers, company suppliers, other companies, individual suppliers, and customers.
+- `test/booking.listPermission.spec.js`: `booking.read` gate for staff, internal, supplier, and customer, plus a template check.
+
+#### Changed tests
+
+- `test/booking.listScope.spec.js`: assertions updated for open indents being visible to drivers and suppliers, and for `driverId` narrowing instead of replacing scope.
+
+### 2026-12-08 — RBAC Phase 4: tracking access, staff detail, company truck trips
+
+#### Fixed
+
+- C6 tracking HTTP (`src/services/tracking.service.js`, `src/controllers/tracking.controller.js`): history, last-location, url, distance, statistics, route, planned-route, and summary require `canViewTracking` (participant, super-admin, or staff/internal with `tracking.read`). Unrelated customers and drivers get 403.
+- C7 location write (HTTP): `POST /tracking/:bookingId/location` only accepted from the driver assigned to the booking.
+- C7 tracking socket (`src/sockets/tracking.socket.js`): `location:update` and `driver:join` only from the assigned driver. `watcher:join` and `location:request` use `canViewTracking`. Staff and super-admin can no longer send `location:update`.
+- `GET /bookings/:id` (`src/utils/bookingAccess.js` `assertBookingReadable`): staff and internal need `booking.read`.
+- Company truck trips: supplier access also covers trips that use a vehicle whose `supplierOwner` is the company.
+
+#### Changed
+
+- `src/utils/bookingAccess.js`: adds `isBookingParticipant`, `isAssignedDriver`, and `canViewTracking`.
+- `src/middlewares/requirePermission.js`: the staff and internal branch uses `staffHasPermission`. A user with no Staff record gets 403 "Missing permission", not "Staff record not found".
+
+#### Added
+
+- `test/tracking.access.spec.js`: HTTP tracking access and assigned-driver location write.
+- `test/tracking.socket.access.spec.js`: socket tracking access.
+- `test/booking.staffAndTruckAccess.spec.js`: staff detail permission and company truck trips.
+
+#### Changed tests
+
+- `test/tracking.socket.spec.js`: the booking's customer is now a real Customer profile (it had been set to a User id, which the check never should have matched).
+- `test/booking.interest.crm.spec.js`: the staff CRM fixture gets `booking.read`.
+- `test/booking.listPermission.spec.js`: the no-Staff-record case expects the missing-permission message.
+
+### 2026-12-08 — RBAC gap closure: document access by id and supplier documents
+
+#### Fixed
+
+- `GET /documents/:id` (`DocumentService.getDocumentForRequester`): access follows the document's owner, the same rule as the entity route. Before this, any logged-in user could fetch any document by id. A document with no owner is readable only by staff with `document.read`.
+- Supplier document reads: suppliers can read documents of open indents (no driver assigned), as approved. Company owners already read documents of their employees' trips and trips using their trucks. The read routes now include `supplier`: generic entity read, booking POD, LR, loading memo, and e-way bill.
+- Entity route: an invalid booking id returns 403, not 404, so it does not reveal whether a booking id exists.
+
+#### Verified, no change
+
+- `location:update` is sent only by the driver app's trip screen (`TripTrackingScreen.js`). The admin app does not send it, so staff are not blocked from any existing flow.
+
+#### Added
+
+- `test/document.supplierAndById.spec.js`: document-by-id owner rule, company trip reads, cross-company denial, open-indent supplier reads.
+
+### 2026-12-08 — RBAC review follow-ups: JSDoc and decision record
+
+#### Changed
+
+- `src/services/booking.service.js`: fixed stacked JSDoc. `getBookings` documents itself (no access check; use `getBookingsForRequester` for requests). The duplicate block above it is removed.
+- `DECISIONS.md` (repo root): ADR-204 records the RBAC ownership rules for this branch, including the open driver question for open-indent documents.
+
+#### Verified, no change
+
+- The removed unauthenticated `GET /payments/:id/invoice` has no callers in the apps. The admin app uses the authenticated `/payments/:id/invoice`, which remains.
+- `DocumentService.getDocumentsByEntity` is still called internally by the POD/LR path, which is trusted.
+
+### 2026-12-08 — Awarded indents are not open to other companies
+
+#### Fixed
+
+- An indent awarded to a company (`supplierEntity` set) with no driver was treated as open. Other companies could see its detail, its documents, and its place in the list. It is now visible only to the awarded company, and to that company's employee drivers and individual supplier record. Open indents are unchanged: no driver and no awarded company.
+- One definition, `isOpenIndentFor` in `src/utils/bookingAccess.js`, is used by detail reads, document reads, and list scope.
+
+#### Added
+
+- `test/booking.awardedIndent.spec.js`: another company is denied detail and documents and does not see the list entry; the awarded company still sees it.
+
+### 2026-12-08 — Drivers can read open-indent documents (approved)
+
+#### Changed
+
+- Documents of an open indent (no driver, no awarded company) are readable by drivers as well as suppliers, through the booking document routes and `GET /documents/:id`. Indents awarded to a company stay limited to that company and its employee drivers. The user approved this on 2026-12-08.
+
+#### Added
+
+- `test/booking.awardedIndent.spec.js`: an unaffiliated driver reads an open indent's documents (200), and is denied on an awarded indent (403).

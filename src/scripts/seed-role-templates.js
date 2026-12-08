@@ -5,12 +5,13 @@
  */
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'url';
 import RoleTemplate from '../models/roleTemplate.model.js';
 import Permission from '../models/permission.model.js';
 
 dotenv.config();
 
-const roleTemplates = [
+export const roleTemplates = [
   // ============================================================================
   // OPERATIONS ROLES
   // ============================================================================
@@ -230,7 +231,7 @@ const roleTemplates = [
     category: 'management',
     permissions: [
       // All Booking Access
-      'booking.manage',
+      'booking.read', 'booking.manage',
       // All Driver Access
       'driver.manage',
       // All Vehicle Access
@@ -302,7 +303,7 @@ const roleTemplates = [
     category: 'admin',
     permissions: [
       // All permissions
-      'booking.manage', 'driver.manage', 'vehicle.manage', 'customer.manage',
+      'booking.read', 'booking.manage', 'driver.manage', 'vehicle.manage', 'customer.manage',
       'payment.manage', 'eway-bill.manage', 'tracking.manage',
       'staff.manage', 'user.manage',
       'organization.read', 'organization.update',
@@ -476,5 +477,7 @@ const seedRoleTemplates = async () => {
   }
 };
 
-// Run the seed function
-seedRoleTemplates();
+// Run the seed only when executed directly (not when imported by tests)
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  seedRoleTemplates();
+}

@@ -28,7 +28,7 @@ export const stopTestDB = async () => {
 const STAFF_TEST_PERMISSIONS = [
   ['booking', 'assign'], ['booking', 'create'], ['booking', 'read'], ['booking', 'update-status'], ['booking', 'update'],
   ['customer', 'approve'], ['customer', 'create'], ['customer', 'delete'], ['customer', 'read'], ['customer', 'update'],
-  ['document', 'delete'],
+  ['document', 'delete'], ['document', 'read'],
   ['driver', 'approve'], ['driver', 'block'], ['driver', 'create'], ['driver', 'delete'], ['driver', 'read'], ['driver', 'reject'], ['driver', 'update'],
   ['eway-bill', 'cancel'], ['eway-bill', 'create'], ['eway-bill', 'read'], ['eway-bill', 'update-part-b'],
   ['master-data', 'read'],

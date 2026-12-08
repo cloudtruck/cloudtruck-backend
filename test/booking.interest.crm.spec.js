@@ -5,6 +5,8 @@ import Customer from '../src/models/customer.model.js';
 import User from '../src/models/user.model.js';
 import Driver from '../src/models/driver.model.js';
 import Supplier from '../src/models/supplier.model.js';
+import Permission from '../src/models/permission.model.js';
+import Staff from '../src/models/staff.model.js';
 import BookingService from '../src/services/booking.service.js';
 import { mapBooking } from '../src/controllers/booking.controller.js';
 
@@ -62,6 +64,13 @@ describe('Bidding tab data — interestedDrivers populated for staff only', func
   it('staff sees driver name/phone and supplier name/phone with each offered price', async function () {
     const { driver, driverUser, supplier, supplierUser, booking } = await seed();
     const staffUser = await User.create({ role: 'staff', status: 'active', phone: `+1558${uniq().slice(-9)}` });
+    // Staff detail view requires booking.read
+    const readPerm = await Permission.findOneAndUpdate(
+      { key: 'booking.read' },
+      { key: 'booking.read', name: 'booking.read', resource: 'booking', action: 'read', isActive: true },
+      { upsert: true, new: true }
+    );
+    await Staff.create({ user: staffUser._id, name: `CRM ${uniq()}`, permissions: [readPerm._id] });
 
     const fetched = await BookingService.getBookingById(String(booking._id), staffUser._id, 'staff');
     const mapped = mapBooking(fetched);

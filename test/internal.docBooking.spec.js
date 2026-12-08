@@ -5,6 +5,8 @@ import { startTestDB, stopTestDB, makeAuthHeaderForRole, app } from './setup.js'
 import Booking from '../src/models/booking.model.js';
 import Customer from '../src/models/customer.model.js';
 import User from '../src/models/user.model.js';
+import Staff from '../src/models/staff.model.js';
+import Permission from '../src/models/permission.model.js';
 import BookingService from '../src/services/booking.service.js';
 
 // 'internal' must behave exactly like 'staff'. Super-admin behaviour must not change.
@@ -54,8 +56,19 @@ describe('internal role parity with staff on booking access', function() {
 
   describe('document booking access', function() {
     it('gives an internal user with no ownership the same status as a staff user with no ownership', async function() {
+      // Internal is an ordinary role: its document access comes from a Staff record with document.read,
+      // the same permission the staff fixture holds.
+      const docPerm = await Permission.findOneAndUpdate(
+        { key: 'document.read' },
+        { key: 'document.read', name: 'document.read', resource: 'document', action: 'read', isActive: true },
+        { upsert: true, new: true }
+      );
+      const internalDocUser = await User.create({ role: 'internal', status: 'active' });
+      await Staff.create({ user: internalDocUser._id, name: 'Internal Doc Reader', permissions: [docPerm._id] });
+      const internalDocAuth = `Bearer ${internalDocUser.generateAccessToken()}`;
+
       const path = `/api/v1/documents/booking/${ownerBooking._id}/lr`;
-      const internalRes = await request(app).get(path).set('Authorization', internalAuth);
+      const internalRes = await request(app).get(path).set('Authorization', internalDocAuth);
       const staffRes = await request(app).get(path).set('Authorization', staffAuth);
 
       expect(internalRes.status).to.equal(staffRes.status);

@@ -9,6 +9,7 @@ export const recordLocation = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
   const location = req.body;
 
+  await TrackingService.assertAssignedDriver(req.user, bookingId);
   const tracking = await TrackingService.recordLocation(bookingId, req.user._id, location);
 
   return res.status(201).json(new ApiResponse(201, tracking, 'Location recorded'));
@@ -21,6 +22,7 @@ export const getTrackingHistory = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
   const { fromTime, toTime } = req.query;
 
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const trackingData = await TrackingService.getTrackingHistory(bookingId, { fromTime, toTime });
 
   return res.status(200).json(new ApiResponse(200, trackingData, 'Tracking history retrieved'));
@@ -32,6 +34,7 @@ export const getTrackingHistory = asyncHandler(async (req, res) => {
 export const getLastKnownLocation = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
 
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const locationData = await TrackingService.getLastKnownLocation(bookingId);
 
   return res.status(200).json(new ApiResponse(200, locationData, 'Last known location retrieved'));
@@ -43,6 +46,7 @@ export const getLastKnownLocation = asyncHandler(async (req, res) => {
 export const getTrackingUrl = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
 
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const trackingUrl = await TrackingService.getTrackingUrl(bookingId);
 
   return res.status(200).json(new ApiResponse(200, { trackingUrl }, 'Tracking URL generated'));
@@ -54,6 +58,7 @@ export const getTrackingUrl = asyncHandler(async (req, res) => {
 export const getDistanceTraveled = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
 
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const distance = await TrackingService.calculateDistanceTraveled(bookingId);
 
   return res.status(200).json(new ApiResponse(200, { distance }, 'Distance calculated'));
@@ -65,6 +70,7 @@ export const getDistanceTraveled = asyncHandler(async (req, res) => {
 export const getTrackingStatistics = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
 
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const statistics = await TrackingService.getTrackingStatistics(bookingId);
 
   return res.status(200).json(new ApiResponse(200, statistics, 'Tracking statistics retrieved'));
@@ -75,6 +81,8 @@ export const getTrackingStatistics = asyncHandler(async (req, res) => {
  */
 export const getTrackingRoute = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
+
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const { interval } = req.query;
 
   const routeData = await TrackingService.getTrackingRoute(bookingId, interval ? parseInt(interval) : 5);
@@ -95,6 +103,8 @@ export const getLiveTrips = asyncHandler(async (req, res) => {
  */
 export const getPlannedRoute = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
+
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const route = await TrackingService.getPlannedRoute(bookingId);
   return res.status(200).json(new ApiResponse(200, route, 'Planned route retrieved'));
 });
@@ -104,6 +114,8 @@ export const getPlannedRoute = asyncHandler(async (req, res) => {
  */
 export const getTrackingSummary = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
+
+  await TrackingService.assertTrackingAccess(req.user, bookingId);
   const summary = await TrackingService.getTrackingSummary(bookingId);
   return res.status(200).json(new ApiResponse(200, summary, 'Tracking summary retrieved'));
 });

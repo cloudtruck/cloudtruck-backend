@@ -157,9 +157,10 @@ class DocumentService {
 
     const kind = String(entityType).toLowerCase();
     if (kind === 'booking') {
-      if (!mongoose.isValidObjectId(entityId)) throw new ApiError(404, 'Booking not found');
-      const booking = await Booking.findById(entityId).select('customer driver supplierEntity').lean();
+      if (!mongoose.isValidObjectId(entityId)) throw new ApiError(403, 'Access denied');
+      const booking = await Booking.findById(entityId).select('customer driver supplierEntity vehicle').lean();
       if (!booking) throw new ApiError(404, 'Booking not found');
+      if (user.role === 'supplier' && !booking.driver) return; // open indent (approved)
       await assertBookingAccess(user, booking);
       return;
     }
@@ -196,6 +197,21 @@ class DocumentService {
    * @param {String} documentId - Document ID
    * @returns {Promise<Document>}
    */
+  /**
+   * Get one document on behalf of a requester. Access follows the document's owner.
+   * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
+   * @param {String} documentId - Document ID
+   * @returns {Promise<Object>}
+   */
+  static async getDocumentForRequester(user, documentId) {
+    const document = await Document.findById(documentId)
+      .populate('uploadedBy', 'name email role')
+      .lean();
+    if (!document) throw new ApiError(404, 'Document not found');
+    await DocumentService.#assertEntityAccess(user, document.ownerRef?.kind, document.ownerRef?.item);
+    return document;
+  }
+
   static async getDocumentById(documentId) {
     const document = await Document.findById(documentId)
       .populate('uploadedBy', 'name email role')
@@ -509,6 +525,7 @@ class DocumentService {
       if (await staffHasPermission(userId, 'document', 'read')) return;
       throw new ApiError(403, 'Access denied - Missing permission: read on document');
     }
+    if (userRole === 'supplier' && !booking.driver) return; // open indent (approved)
     await assertBookingAccess({ _id: userId, role: userRole }, booking);
   }
 

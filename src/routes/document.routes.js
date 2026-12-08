@@ -31,7 +31,7 @@ router.post(
 // Get documents by entity
 router.get(
   '/:entityType/:entityId',
-  checkRole('customer', 'driver', 'staff', 'internal', 'super-admin'),
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
   validate(getDocumentsByEntitySchema),
   documentController.getDocumentsByEntity
 );
@@ -105,7 +105,7 @@ router.get('/booking/:bookingId', validate(bookingIdParamSchema), documentContro
 // Get POD for booking (customer, driver, staff)
 router.get(
   '/booking/:bookingId/pod',
-  checkRole('customer', 'driver', 'staff', 'internal', 'super-admin'),
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
   validate(bookingIdParamSchema),
   documentController.getBookingPOD
 );
@@ -113,7 +113,7 @@ router.get(
 // Get LR for booking (customer, driver, staff)
 router.get(
   '/booking/:bookingId/lr',
-  checkRole('customer', 'driver', 'staff', 'internal', 'super-admin'),
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
   validate(bookingIdParamSchema),
   documentController.getBookingLR
 );
@@ -121,7 +121,7 @@ router.get(
 // Download Loading Memo PDF for booking (customer)
 router.get(
   '/booking/:bookingId/loading-memo',
-  checkRole('customer', 'driver', 'staff', 'internal', 'super-admin'),
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
   validate(bookingIdParamSchema),
   documentController.downloadLoadingMemo
 );
@@ -129,7 +129,7 @@ router.get(
 // Get Auto E-LR (eway bill) for booking (customer)
 router.get(
   '/booking/:bookingId/eway-bill',
-  checkRole('customer', 'driver', 'staff', 'internal', 'super-admin'),
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
   validate(bookingIdParamSchema),
   documentController.getBookingEwayBill
 );

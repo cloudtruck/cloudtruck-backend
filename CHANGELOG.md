@@ -280,3 +280,19 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 - `test/tracking.socket.spec.js`: the booking's customer is now a real Customer profile (it had been set to a User id, which the check never should have matched).
 - `test/booking.interest.crm.spec.js`: the staff CRM fixture gets `booking.read`.
 - `test/booking.listPermission.spec.js`: the no-Staff-record case expects the missing-permission message.
+
+### 2026-12-08 — RBAC gap closure: document access by id and supplier documents
+
+#### Fixed
+
+- `GET /documents/:id` (`DocumentService.getDocumentForRequester`): access follows the document's owner, the same rule as the entity route. Before this, any logged-in user could fetch any document by id. A document with no owner is readable only by staff with `document.read`.
+- Supplier document reads: suppliers can read documents of open indents (no driver assigned), as approved. Company owners already read documents of their employees' trips and trips using their trucks. The read routes now include `supplier`: generic entity read, booking POD, LR, loading memo, and e-way bill.
+- Entity route: an invalid booking id returns 403, not 404, so it does not reveal whether a booking id exists.
+
+#### Verified, no change
+
+- `location:update` is sent only by the driver app's trip screen (`TripTrackingScreen.js`). The admin app does not send it, so staff are not blocked from any existing flow.
+
+#### Added
+
+- `test/document.supplierAndById.spec.js`: document-by-id owner rule, company trip reads, cross-company denial, open-indent supplier reads.

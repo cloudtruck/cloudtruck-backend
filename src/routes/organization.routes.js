@@ -75,9 +75,9 @@ router.patch(
 
 // Address routes
 router.get('/addresses', getAddresses);
-router.post('/addresses', addAddress);
-router.patch('/addresses/:addressId', updateAddress);
-router.delete('/addresses/:addressId', deleteAddress);
-router.patch('/addresses/:addressId/primary', setPrimaryAddress);
+router.post('/addresses', isSuperAdmin, addAddress);
+router.patch('/addresses/:addressId', isSuperAdmin, updateAddress);
+router.delete('/addresses/:addressId', isSuperAdmin, deleteAddress);
+router.patch('/addresses/:addressId/primary', isSuperAdmin, setPrimaryAddress);
 
 export default router;

@@ -1,6 +1,8 @@
 import express from 'express';
 import * as authController from '../controllers/auth.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
+import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
+import { requirePermission } from '../middlewares/requirePermission.js';
 import { otpLimiter, otpVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import {
@@ -36,7 +38,7 @@ router.patch('/language', verifyJWT, validate(updateLanguageSchema), authControl
 router.post(
   '/register/staff',
   verifyJWT,
-  checkRole('staff', 'internal', 'super-admin'),
+  isSuperAdmin,
   validate(registerStaffSchema),
   authController.registerStaff
 );
@@ -53,6 +55,7 @@ router.post(
   '/block/:userId',
   verifyJWT,
   checkRole('staff', 'internal', 'super-admin'),
+  requirePermission('staff', 'manage'),
   validate(userIdParamSchema),
   authController.blockUser
 );
@@ -61,6 +64,7 @@ router.post(
   '/unblock/:userId',
   verifyJWT,
   checkRole('staff', 'internal', 'super-admin'),
+  requirePermission('staff', 'manage'),
   validate(userIdParamSchema),
   authController.unblockUser
 );

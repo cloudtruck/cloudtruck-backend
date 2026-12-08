@@ -50,8 +50,8 @@ export const requirePermission = (resource, action) => {
 
     const user = req.user;
 
-    // Super admins and internal admins have all permissions
-    if (user.role === 'super-admin' || user.role === 'internal') {
+    // Super admins have all permissions; internal users are checked like staff
+    if (user.role === 'super-admin') {
       return next();
     }
 
@@ -71,7 +71,7 @@ export const requirePermission = (resource, action) => {
       throw new ApiError(403, `Access denied - Insufficient permissions for ${action} on ${resource}`);
     }
 
-    // For staff and internal users, check permissions from database
+    // For staff users, check permissions from database
     if (user.role === 'staff') {
       try {
         // Find staff record with permissions
@@ -136,8 +136,8 @@ export const requireAnyPermission = (permissions) => {
 
     const user = req.user;
 
-    // Super admins and internal admins have all permissions
-    if (user.role === 'super-admin' || user.role === 'internal') {
+    // Super admins have all permissions; internal users are checked like staff
+    if (user.role === 'super-admin') {
       return next();
     }
 
@@ -150,7 +150,7 @@ export const requireAnyPermission = (permissions) => {
       throw new ApiError(403, `Access denied - Insufficient permissions`);
     }
 
-    // For staff and internal users, check database permissions
+    // For staff users, check database permissions
     if (user.role === 'staff') {
       try {
         const staff = await Staff.findOne({ user: user._id })
@@ -208,12 +208,12 @@ export const requireAllPermissions = (permissions) => {
 
     const user = req.user;
 
-    // Super admins and internal admins have all permissions
-    if (user.role === 'super-admin' || user.role === 'internal') {
+    // Super admins have all permissions; internal users are checked like staff
+    if (user.role === 'super-admin') {
       return next();
     }
 
-    // For staff and internal users, check database permissions
+    // For staff users, check database permissions
     if (user.role === 'staff') {
       try {
         const staff = await Staff.findOne({ user: user._id })

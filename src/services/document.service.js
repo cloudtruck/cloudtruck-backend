@@ -1,7 +1,6 @@
 import cloudinary from '../config/cloudinary.js';
 import Document from '../models/document.model.js';
 import Booking from '../models/booking.model.js';
-import Customer from '../models/customer.model.js';
 import EwayBill from '../models/ewayBill.model.js';
 import Vehicle from '../models/vehicle.model.js';
 import Driver from '../models/driver.model.js';
@@ -11,6 +10,7 @@ import OrganizationSettings from '../models/organizationSettings.model.js';
 import PDFService from './pdf.service.js';
 import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
+import { assertBookingAccess } from '../utils/bookingAccess.js';
 
 class DocumentService {
   /**
@@ -463,12 +463,7 @@ class DocumentService {
    */
   static async #assertBookingAccess(booking, userId, userRole) {
     if (DocumentService.#PRIVILEGED_ROLES.has(userRole)) return;
-    const customerDoc = await Customer.findOne({ user: userId, isDeleted: false }).select('_id');
-    // booking.customer may be a populated object or a raw ObjectId
-    const bookingCustomerId = booking.customer?._id ?? booking.customer;
-    if (!customerDoc || bookingCustomerId.toString() !== customerDoc._id.toString()) {
-      throw new ApiError(403, 'Access denied');
-    }
+    await assertBookingAccess(booking, userId);
   }
 
   /**

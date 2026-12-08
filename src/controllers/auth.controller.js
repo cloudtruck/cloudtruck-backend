@@ -203,9 +203,8 @@ export const verifyUser = asyncHandler(async (req, res) => {
  */
 export const blockUser = asyncHandler(async (req, res) => {
   const { userId } = req.params;
-  const blockedBy = req.user._id;
 
-  const user = await AuthService.blockUser(userId, blockedBy);
+  const user = await AuthService.blockUser(userId, req.user);
 
   return res.status(200).json(
     new ApiResponse(200, user, 'User blocked successfully')
@@ -219,7 +218,7 @@ export const blockUser = asyncHandler(async (req, res) => {
 export const unblockUser = asyncHandler(async (req, res) => {
   const { userId } = req.params;
 
-  const user = await AuthService.unblockUser(userId);
+  const user = await AuthService.unblockUser(userId, req.user);
 
   return res.status(200).json(
     new ApiResponse(200, user, 'User unblocked successfully')

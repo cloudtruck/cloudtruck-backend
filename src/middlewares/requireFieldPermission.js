@@ -26,21 +26,21 @@ export const requireFieldPermission = (permissionKey) => {
 
     const user = req.user;
 
-    // Super admins and internal admins have all permissions
-    if (user.role === 'super-admin' || user.role === 'internal') {
+    // Super admins have all permissions
+    if (user.role === 'super-admin') {
       return next();
     }
 
     // Customers and drivers don't have field-level permissions
     if (['customer', 'driver'].includes(user.role)) {
       throw new ApiError(
-        403, 
+        403,
         `Access denied - Field permission required: ${permissionKey}`
       );
     }
 
-    // For staff and internal users, check field permissions
-    if (user.role === 'staff') {
+    // For staff and internal users (same permission-based path), check field permissions
+    if (user.role === 'staff' || user.role === 'internal') {
       try {
         // Find staff record with permissions
         const staff = await Staff.findOne({ user: user._id })
@@ -115,12 +115,13 @@ export const requireAnyFieldPermission = (permissionKeys) => {
 
     const user = req.user;
 
-    // Super admins and internal admins have all permissions
-    if (user.role === 'super-admin' || user.role === 'internal') {
+    // Super admins have all permissions
+    if (user.role === 'super-admin') {
       return next();
     }
 
-    if (user.role === 'staff') {
+    // Staff and internal users are checked against their granted permissions
+    if (user.role === 'staff' || user.role === 'internal') {
       try {
         const staff = await Staff.findOne({ user: user._id })
           .populate('permissions', 'key resource action')

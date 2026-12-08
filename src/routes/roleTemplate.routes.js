@@ -1,6 +1,7 @@
 import express from 'express';
 import * as roleTemplateController from '../controllers/roleTemplate.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
+import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 
 const router = express.Router();
@@ -11,7 +12,7 @@ router.use(verifyJWT);
 // Get categories (staff can view)
 router.get('/categories', checkRole('staff', 'internal', 'super-admin'), roleTemplateController.getCategories);
 
-// Super-admin only routes
+// Read: staff holding staff.manage (they assign templates to employees)
 router.get(
   '/',
   requirePermission('staff', 'manage'),
@@ -24,21 +25,23 @@ router.get(
   roleTemplateController.getRoleTemplate
 );
 
+// Write: super-admin only
+
 router.post(
   '/',
-  requirePermission('staff', 'manage'),
+  isSuperAdmin,
   roleTemplateController.createRoleTemplate
 );
 
 router.patch(
   '/:id',
-  requirePermission('staff', 'manage'),
+  isSuperAdmin,
   roleTemplateController.updateRoleTemplate
 );
 
 router.delete(
   '/:id',
-  requirePermission('staff', 'manage'),
+  isSuperAdmin,
   roleTemplateController.deleteRoleTemplate
 );
 

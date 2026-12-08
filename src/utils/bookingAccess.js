@@ -1,10 +1,11 @@
 import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
 import Supplier from '../models/supplier.model.js';
+import Vehicle from '../models/vehicle.model.js';
 import ApiError from './ApiError.js';
+import { staffHasPermission } from './staffPermissions.js';
 
-// Roles that see every booking (route-level permissions gate them).
-const UNSCOPED_ROLES = ['staff', 'internal', 'super-admin'];
+const STAFF_ROLES = ['staff', 'internal'];
 
 // Compare a booking reference (populated object or raw ObjectId) with a profile id.
 const sameRef = (bookingRef, profileId) => {
@@ -12,7 +13,7 @@ const sameRef = (bookingRef, profileId) => {
   return String(bookingRef._id ?? bookingRef) === String(profileId);
 };
 
-const driverRefOf = (booking) => booking.driver?._id ?? booking.driver;
+const refIdOf = (ref) => ref?._id ?? ref ?? null;
 
 const ownDriver = (user) => Driver.findOne({ user: user._id, isDeleted: false }).select('_id').lean();
 const ownSupplier = (user) => Supplier.findOne({ user: user._id }).select('_id').lean();
@@ -33,48 +34,100 @@ const PARTICIPATION_CHECKS = {
     const individual = await Supplier.findOne({ driver: driver._id }).select('_id').lean();
     return !!individual && sameRef(booking.supplierEntity, individual._id);
   },
-  // Company owner: trips booked to the company, and trips of drivers whose supplierOwner is the company.
+  // Company owner: trips booked to the company, trips of its drivers (supplierOwner on the
+  // driver), and trips using its trucks (supplierOwner on the vehicle).
   supplier: async (user, booking) => {
     const supplier = await ownSupplier(user);
     if (!supplier) return false;
     if (sameRef(booking.supplierEntity, supplier._id)) return true;
-    const driverId = driverRefOf(booking);
-    if (!driverId) return false;
-    const employee = await Driver.findOne({ _id: driverId, supplierOwner: supplier._id, isDeleted: false })
-      .select('_id')
-      .lean();
-    return !!employee;
+
+    const driverId = refIdOf(booking.driver);
+    if (driverId) {
+      const employee = await Driver.findOne({ _id: driverId, supplierOwner: supplier._id, isDeleted: false })
+        .select('_id')
+        .lean();
+      if (employee) return true;
+    }
+
+    const vehicleId = refIdOf(booking.vehicle);
+    if (vehicleId) {
+      const truck = await Vehicle.findOne({ _id: vehicleId, supplierOwner: supplier._id }).select('_id').lean();
+      if (truck) return true;
+    }
+    return false;
   },
 };
 
 /**
- * Throws 403 unless the requester participates in the booking: the owning customer,
- * the assigned driver, or the supplier (company owner or individual) that the trip belongs to.
- * Ownership only: callers decide whether staff roles bypass this check.
+ * Whether the requester is a trip participant: the owning customer, the assigned driver,
+ * or the supplier (company owner or individual) the trip belongs to. Ownership only;
+ * staff are not participants (callers gate them by permission).
+ *
+ * @param {{ _id: any, role: string }} user
+ * @param {{ customer?: any, driver?: any, supplierEntity?: any, vehicle?: any }} booking
+ * @returns {Promise<boolean>}
+ */
+export const isBookingParticipant = async (user, booking) => {
+  const check = PARTICIPATION_CHECKS[user?.role];
+  return check ? check(user, booking) : false;
+};
+
+/**
+ * Throws 403 unless the requester is a trip participant (see isBookingParticipant).
  *
  * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
- * @param {{ customer: any, driver?: any, supplierEntity?: any }} booking - Booking (refs may be populated or raw)
+ * @param {{ customer: any, driver?: any, supplierEntity?: any, vehicle?: any }} booking
  * @returns {Promise<void>}
  */
 export const assertBookingAccess = async (user, booking) => {
-  const check = PARTICIPATION_CHECKS[user?.role];
-  const allowed = check ? await check(user, booking) : false;
-  if (!allowed) {
+  if (!(await isBookingParticipant(user, booking))) {
     throw new ApiError(403, 'Access denied');
   }
 };
 
 /**
- * Detail read access. Same as assertBookingAccess, plus open indents (no driver assigned)
- * are readable by every driver and supplier so they can review and express interest.
+ * Whether the requester is the driver currently assigned to the booking.
+ * @param {{ _id: any, role: string }} user
+ * @param {{ driver?: any }} booking
+ * @returns {Promise<boolean>}
+ */
+export const isAssignedDriver = async (user, booking) => {
+  if (user?.role !== 'driver') return false;
+  const driver = await ownDriver(user);
+  return !!driver && sameRef(booking.driver, driver._id);
+};
+
+/**
+ * Whether the requester may view tracking for the booking: super-admin; staff/internal with
+ * tracking.read; or a trip participant.
+ * @param {{ _id: any, role: string }} user
+ * @param {Object} booking
+ * @returns {Promise<boolean>}
+ */
+export const canViewTracking = async (user, booking) => {
+  if (user?.role === 'super-admin') return true;
+  if (STAFF_ROLES.includes(user?.role)) return staffHasPermission(user._id, 'tracking', 'read');
+  return isBookingParticipant(user, booking);
+};
+
+/**
+ * Detail read access for a booking.
+ * - super-admin: always.
+ * - staff and internal: need booking.read.
+ * - driver and supplier: open indents (no driver assigned) and trip participants.
+ * - customer: own bookings.
  *
  * @param {{ _id: any, role: string }} user
- * @param {{ customer: any, driver?: any, supplierEntity?: any }} booking
+ * @param {{ customer: any, driver?: any, supplierEntity?: any, vehicle?: any }} booking
  * @returns {Promise<void>}
  */
 export const assertBookingReadable = async (user, booking) => {
-  if (UNSCOPED_ROLES.includes(user?.role)) return;
-  const isOpenIndent = !driverRefOf(booking);
+  if (user?.role === 'super-admin') return;
+  if (STAFF_ROLES.includes(user?.role)) {
+    if (await staffHasPermission(user._id, 'booking', 'read')) return;
+    throw new ApiError(403, 'Access denied - Missing permission: read on booking');
+  }
+  const isOpenIndent = !refIdOf(booking.driver);
   if (['driver', 'supplier'].includes(user?.role) && isOpenIndent) return;
   await assertBookingAccess(user, booking);
 };

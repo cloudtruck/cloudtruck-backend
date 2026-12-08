@@ -253,3 +253,30 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Changed tests
 
 - `test/booking.listScope.spec.js`: assertions updated for open indents being visible to drivers and suppliers, and for `driverId` narrowing instead of replacing scope.
+
+### 2026-12-08 — RBAC Phase 4: tracking access, staff detail, company truck trips
+
+#### Fixed
+
+- C6 tracking HTTP (`src/services/tracking.service.js`, `src/controllers/tracking.controller.js`): history, last-location, url, distance, statistics, route, planned-route, and summary require `canViewTracking` (participant, super-admin, or staff/internal with `tracking.read`). Unrelated customers and drivers get 403.
+- C7 location write (HTTP): `POST /tracking/:bookingId/location` only accepted from the driver assigned to the booking.
+- C7 tracking socket (`src/sockets/tracking.socket.js`): `location:update` and `driver:join` only from the assigned driver. `watcher:join` and `location:request` use `canViewTracking`. Staff and super-admin can no longer send `location:update`.
+- `GET /bookings/:id` (`src/utils/bookingAccess.js` `assertBookingReadable`): staff and internal need `booking.read`.
+- Company truck trips: supplier access also covers trips that use a vehicle whose `supplierOwner` is the company.
+
+#### Changed
+
+- `src/utils/bookingAccess.js`: adds `isBookingParticipant`, `isAssignedDriver`, and `canViewTracking`.
+- `src/middlewares/requirePermission.js`: the staff and internal branch uses `staffHasPermission`. A user with no Staff record gets 403 "Missing permission", not "Staff record not found".
+
+#### Added
+
+- `test/tracking.access.spec.js`: HTTP tracking access and assigned-driver location write.
+- `test/tracking.socket.access.spec.js`: socket tracking access.
+- `test/booking.staffAndTruckAccess.spec.js`: staff detail permission and company truck trips.
+
+#### Changed tests
+
+- `test/tracking.socket.spec.js`: the booking's customer is now a real Customer profile (it had been set to a User id, which the check never should have matched).
+- `test/booking.interest.crm.spec.js`: the staff CRM fixture gets `booking.read`.
+- `test/booking.listPermission.spec.js`: the no-Staff-record case expects the missing-permission message.

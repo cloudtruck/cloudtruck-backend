@@ -2,6 +2,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import Permission from '../models/permission.model.js';
 import Staff from '../models/staff.model.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
 
 const IMPLICIT_PERMISSIONS = {
   customer: [
@@ -85,25 +86,12 @@ export const requirePermission = (resource, action) => {
     // Staff and internal users: check permissions from database
     if (user.role === 'staff' || user.role === 'internal') {
       try {
-        // Find staff record with permissions
-        const staff = await Staff.findOne({ user: user._id })
-          .populate('permissions', 'resource action')
-          .lean();
-
-        if (!staff) {
-          throw new ApiError(403, "Staff record not found");
-        }
-
-        // Check if user has the required permission
-        const hasPermission = staff.permissions.some(
-          permission => 
-            permission.resource === resource && 
-            permission.action === action
-        );
+        // Resolves false when the user has no Staff record
+        const hasPermission = await staffHasPermission(user._id, resource, action);
 
         if (!hasPermission) {
           throw new ApiError(
-            403, 
+            403,
             `Access denied - Missing permission: ${action} on ${resource}`
           );
         }

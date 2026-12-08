@@ -68,7 +68,7 @@ describe('GET /api/v1/bookings requires booking.read (list permission)', functio
     const res = await listAs(authFor(user));
 
     expect(res.status).to.equal(403);
-    expect(res.body.message).to.match(/Staff record not found/);
+    expect(res.body.message).to.match(/Missing permission: read on booking/);
   });
 
   it('(d) internal user with a Staff record holding booking.read is not 403', async function () {

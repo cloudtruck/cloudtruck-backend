@@ -1,6 +1,11 @@
 import MarketRate from '../models/marketRate.model.js';
 import ApiError from '../utils/ApiError.js';
 
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Exact, case-insensitive city match. City names come from pickers, so no partial matching. */
+const exactCity = (city) => ({ $regex: new RegExp(`^${escapeRegex(String(city).trim())}$`, 'i') });
+
 class MarketRateService {
   /**
    * Get market rates with filters and pagination
@@ -8,8 +13,8 @@ class MarketRateService {
   static async getMarketRates({ fromCity, toCity, truckType, page, limit }) {
     const query = { isDeleted: false, isActive: true };
 
-    if (fromCity) query.fromCity = { $regex: new RegExp(fromCity, 'i') };
-    if (toCity) query.toCity = { $regex: new RegExp(toCity, 'i') };
+    if (fromCity) query.fromCity = exactCity(fromCity);
+    if (toCity) query.toCity = exactCity(toCity);
     if (truckType) query.truckType = truckType;
 
     const result = await MarketRate.paginate(query, {
@@ -39,8 +44,8 @@ class MarketRateService {
   static async getPriceTrends({ fromCity, toCity, truckType }) {
     const query = { isDeleted: false, isActive: true };
 
-    if (fromCity) query.fromCity = { $regex: new RegExp(fromCity, 'i') };
-    if (toCity) query.toCity = { $regex: new RegExp(toCity, 'i') };
+    if (fromCity) query.fromCity = exactCity(fromCity);
+    if (toCity) query.toCity = exactCity(toCity);
     if (truckType) query.truckType = truckType;
 
     const rates = await MarketRate.find(query)

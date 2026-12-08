@@ -2,6 +2,80 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-07 — internal role: remove permission bypass (migration step 3)
+
+#### Changed
+- `src/middlewares/requirePermission.js`: `requirePermission`, `requireAnyPermission`, `requireAllPermissions` no longer let `internal` through. Internal users are checked like staff.
+- `src/middlewares/requireFieldPermission.js`: `requireFieldPermission` and `requireAnyFieldPermission` check `internal` against granted field permissions, like staff.
+- `src/middlewares/requireDeleteApproval.js`: `internal` deletes go through the staff approval flow. Super-admin still deletes directly.
+- `src/services/booking.service.js`: `assignDriver` ad-hoc admin path is super-admin only.
+
+#### Left at staff parity (not changed)
+- Ownership checks (`checkOwnership`, `checkSelfAccess`, `checkOwnershipOrAdmin`), document privileged roles, and tracking/chat/support socket checks grant `staff` and `internal` the same bypass. No route mounts the three ownership middlewares. Removing the staff bypass is Phase 3 (C6-C12).
+
+#### Added
+- `test/internal.bypass.spec.js`, `test/internal.field.spec.js`, `test/internal.deleteApproval.spec.js`, `test/internal.ownership.spec.js`, `test/internal.docBooking.spec.js`.
+
+Backend suite: 204 passing. Not committed. Production backfill of internal users (Staff record and role template) has NOT run; deploy only after it does.
+
+### 2026-12-07 — RBAC follow-up: supplier block rule and template read
+
+#### Changed
+- `src/services/auth.service.js`: supplier accounts join `staff`, `internal`, and `super-admin` as protected targets for block and unblock. Only super-admin may block or unblock them. Staff with `staff.manage` still block customers and drivers. This does not cover `/suppliers/:id/blacklist`, which is a separate route (H26).
+
+#### Added
+- `test/rbac.adminGates.spec.js`: supplier block denied to staff, allowed to super-admin.
+
+Backend suite: 184 passing.
+
+### 2026-12-07 — RBAC follow-up: role-template read restored for staff.manage holders
+
+#### Changed
+- `src/routes/roleTemplate.routes.js`: `GET /role-templates` and `GET /role-templates/:id` require `staff.manage` again (the Add and Edit Employee dropdowns need them). Create, update, and delete stay super-admin only.
+
+#### Added
+- `test/rbac.adminGates.spec.js`: staff with `staff.manage` may list templates; staff without it get 403 on list and get-by-id.
+
+Backend suite: 182 passing.
+
+### 2026-12-07 — RBAC Phase 2: driver payouts and wallet credits are permission-gated (C4)
+
+#### Fixed
+- `src/routes/wallet.routes.js`: payout approve and reject require `payout.approve`. Payout queues (`GET /payouts/pending`, `GET /payouts/all`) require `payout.approve`. Driver wallet credit requires `wallet.credit`, and the driver wallet view (`GET /drivers/:driverId`) requires `wallet.credit`. Role-name checks are removed from these routes. Driver self-service routes are unchanged.
+
+#### Added
+- `src/scripts/seed-permissions.js`: `payout.approve` (resource `payout`, action `approve`) and `wallet.credit` (resource `wallet`, action `credit`).
+- `src/scripts/seed-role-templates.js`: both keys added to the Finance Manager template.
+- `test/wallet.permissions.spec.js`: 8 cases (denials for staff without the key, permission-holder not denied, customer denied, queue and wallet view gated).
+
+Backend suite: 181 passing.
+
+### 2026-12-07 — RBAC Phase 0–1: shared booking access helper and super-admin admin gates
+
+#### Fixed
+- `src/routes/auth.routes.js`, `src/validators/auth.validator.js`, `src/services/auth.service.js`: staff registration (`POST /auth/register/staff`) is super-admin only. Creating a `super-admin` account through the API is rejected (400); only `staff` and `internal` are accepted.
+- `src/routes/roleTemplate.routes.js`: all role-template routes require the `super-admin` role. `staff.manage` no longer grants template create, edit, or delete (categories list unchanged).
+- `src/routes/auth.routes.js`, `src/services/auth.service.js`, `src/controllers/auth.controller.js`: block and unblock require `staff.manage` and enforce a target-role check. Only super-admin may block or unblock a `staff`, `internal`, or `super-admin` account. Staff with `staff.manage` may block customer and driver accounts. Supplier targets are not yet decided and are currently allowed.
+- `src/routes/organization.routes.js`: company address create, update, delete, and set-primary are super-admin only. Listing remains open to authenticated users.
+
+#### Changed
+- `src/utils/bookingAccess.js` (new): single `assertBookingAccess(booking, userId)` ownership helper. `src/services/document.service.js` delegates to it; its privileged-role bypass is unchanged.
+
+#### Added
+- `test/bookingAccess.spec.js`: unit tests for the ownership helper.
+- `test/document.bookingAccess.spec.js`: characterization of LR access (non-owner 403, owner and staff not 403). Pins behavior before Phase 3 changes it.
+- `test/rbac.adminGates.spec.js`: 16 cases for C1, C2, C3, C5 (denials and super-admin positives, including PATCH/DELETE on templates and unblock).
+
+Backend suite: 173 passing.
+
+### 2026-12-07 — Public market-rate city filters use exact matching
+
+#### Fixed
+- `src/services/marketRate.service.js`: `fromCity`/`toCity` in `getMarketRates` and `getPriceTrends` were passed to `new RegExp` unescaped. `GET /market-rates?fromCity=(` returned 500, arbitrary regex input was accepted, and "Mumbai" matched "Navi Mumbai". Input is now regex-escaped and anchored as a case-insensitive exact match. No in-repo consumer relied on partial matching; the RN Rates screen uses picker values from `/market-rates/cities`.
+
+#### Added
+- `test/marketRate.spec.js`: 3 cases covering regex metacharacters, exact case-insensitive matching, and `/trends`. Backend suite: 144 passing.
+
 ### 2026-11-16 — Fix driver self-delete AuditLog validation error
 
 #### Fixed
@@ -153,6 +227,8 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 ### 2026-12-07 — Express interest without KYC or vehicle
 
+
+
 #### Changed
 
 - `src/services/booking.service.js` `expressInterest`: drivers and fleet owners (suppliers) can express interest without KYC, driver/supplier verification or a verified matching vehicle. Employee drivers still get 403; 404, closed-load 400 and 409 dedup are unchanged. Staff verify KYC and vehicle details at assignment.
@@ -160,6 +236,8 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 - `test/booking.expressInterest.kyc.spec.js`, `test/booking.interest.supplier.spec.js`: rewritten to expect interest to be recorded for pending, submitted, rejected and unverified profiles; employee 403 and dedup 409 still covered.
 
 ### 2026-12-07 — Employee drivers can express interest
+
+
 
 #### Changed
 

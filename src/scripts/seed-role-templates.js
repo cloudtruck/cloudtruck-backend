@@ -11,7 +11,7 @@ import Permission from '../models/permission.model.js';
 
 dotenv.config();
 
-export const roleTemplates = [
+const baseRoleTemplates = [
   // ============================================================================
   // OPERATIONS ROLES
   // ============================================================================
@@ -40,7 +40,9 @@ export const roleTemplates = [
       // Dashboard & Reports
       'dashboard.view', 'reports.read', 'reports.export',
       // Notifications
-      'notification.read'
+      'notification.read',
+      // Supplier
+      'supplier.manage'
     ],
     isActive: true
   },
@@ -257,7 +259,9 @@ export const roleTemplates = [
       // Documents
       'document.read', 'document.create', 'document.delete',
       // Notifications
-      'notification.read', 'notification.send'
+      'notification.read', 'notification.send',
+      // Supplier
+      'supplier.manage'
     ],
     isActive: true
   },
@@ -311,7 +315,9 @@ export const roleTemplates = [
       'reports.read', 'reports.export',
       'dashboard.view',
       'document.read', 'document.create', 'document.delete',
-      'notification.read', 'notification.send'
+      'notification.read', 'notification.send',
+      // Supplier
+      'supplier.manage'
     ],
     isActive: true
   },
@@ -384,6 +390,12 @@ export const roleTemplates = [
     isActive: true
   }
 ];
+
+// Every role template gets supplier.read (self-service access) unless already present.
+export const roleTemplates = baseRoleTemplates.map((template) => ({
+  ...template,
+  permissions: Array.from(new Set([...template.permissions, 'supplier.read'])),
+}));
 
 const seedRoleTemplates = async () => {
   try {

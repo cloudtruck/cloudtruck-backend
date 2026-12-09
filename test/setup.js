@@ -37,6 +37,7 @@ const STAFF_TEST_PERMISSIONS = [
   ['payment', 'mark-received'], ['payment', 'read'], ['payment', 'refund'],
   ['reports', 'export'],
   ['staff', 'manage'],
+  ['supplier', 'approve'], ['supplier', 'block'], ['supplier', 'create'], ['supplier', 'delete'], ['supplier', 'read'], ['supplier', 'reject'], ['supplier', 'update'],
   ['tracking', 'read'],
   ['vehicle', 'create'], ['vehicle', 'delete'], ['vehicle', 'read'], ['vehicle', 'verify'],
 ];

@@ -15,8 +15,11 @@ export const staffHasPermission = async (userId, resource, action) => {
     .populate('permissions', 'resource action')
     .lean();
   if (!staff) return false;
+  // A `manage` permission on the resource satisfies any action on that resource.
   return staff.permissions.some(
-    (permission) => permission?.resource === resource && permission?.action === action
+    (permission) =>
+      permission?.resource === resource &&
+      (permission?.action === action || permission?.action === 'manage')
   );
 };
 

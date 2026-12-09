@@ -131,6 +131,66 @@ const permissions = [
   },
 
   // ============================================================================
+  // SUPPLIER PERMISSIONS
+  // ============================================================================
+  {
+    key: 'supplier.create',
+    name: 'Create Supplier',
+    description: 'Add new suppliers to the system',
+    resource: 'supplier',
+    action: 'create'
+  },
+  {
+    key: 'supplier.read',
+    name: 'View Supplier',
+    description: 'View supplier details and list',
+    resource: 'supplier',
+    action: 'read'
+  },
+  {
+    key: 'supplier.update',
+    name: 'Update Supplier',
+    description: 'Edit supplier details',
+    resource: 'supplier',
+    action: 'update'
+  },
+  {
+    key: 'supplier.delete',
+    name: 'Delete Supplier',
+    description: 'Delete supplier records',
+    resource: 'supplier',
+    action: 'delete'
+  },
+  {
+    key: 'supplier.approve',
+    name: 'Approve Supplier',
+    description: 'Verify and approve supplier registrations',
+    resource: 'supplier',
+    action: 'approve'
+  },
+  {
+    key: 'supplier.reject',
+    name: 'Reject Supplier',
+    description: 'Reject supplier applications',
+    resource: 'supplier',
+    action: 'reject'
+  },
+  {
+    key: 'supplier.block',
+    name: 'Block/Unblock Supplier',
+    description: 'Block or unblock supplier accounts',
+    resource: 'supplier',
+    action: 'block'
+  },
+  {
+    key: 'supplier.manage',
+    name: 'Full Supplier Management',
+    description: 'Complete access to all supplier operations',
+    resource: 'supplier',
+    action: 'manage'
+  },
+
+  // ============================================================================
   // VEHICLE PERMISSIONS
   // ============================================================================
   {

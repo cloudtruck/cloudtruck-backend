@@ -21,6 +21,7 @@ const IMPLICIT_PERMISSIONS = {
   ],
   supplier: [
     ['booking', 'read'],
+    ['supplier', 'read'],
   ],
 };
 

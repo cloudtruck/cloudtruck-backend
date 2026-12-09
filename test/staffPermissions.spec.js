@@ -23,6 +23,16 @@ describe('staffHasPermission', function () {
     expect(await staffHasPermission(user._id, 'booking', 'cancel')).to.equal(true);
   });
 
+  it('treats <resource>.manage as satisfying any action on that resource', async function () {
+    const user = await User.create({ role: 'staff', status: 'active', phone: `+1562${uniq().slice(-9)}` });
+    const perm = await Permission.create({ key: 'booking.manage', name: 'booking.manage', resource: 'booking', action: 'manage', isActive: true });
+    await Staff.create({ user: user._id, name: 'Manager', permissions: [perm._id] });
+
+    expect(await staffHasPermission(user._id, 'booking', 'read')).to.equal(true);
+    expect(await staffHasPermission(user._id, 'booking', 'cancel')).to.equal(true);
+    expect(await staffHasPermission(user._id, 'customer', 'read')).to.equal(false);
+  });
+
   it('returns false when the staff record lacks the permission', async function () {
     const user = await User.create({ role: 'staff', status: 'active', phone: `+1558${uniq().slice(-9)}` });
     const perm = await Permission.create({ key: 'booking.read', name: 'booking.read', resource: 'booking', action: 'read', isActive: true });

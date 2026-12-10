@@ -117,6 +117,27 @@ export const resetPasswordSchema = z.object({
 });
 
 /**
+ * Consume Password Reset Validator
+ * POST /api/v1/auth/reset-password/consume
+ */
+export const consumePasswordResetSchema = z.object({
+  body: z.object({
+    token: z.string().min(10, 'Reset token is required'),
+    newPassword: z.string()
+      .min(8, 'New password must be at least 8 characters')
+      .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
+      .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
+      .regex(/[0-9]/, 'Password must contain at least one number'),
+    deviceInfo: z.object({
+      deviceModel: z.string().optional(),
+      os: z.string().optional(),
+      appVersion: z.string().optional(),
+      ipAddress: z.string().optional()
+    }).optional()
+  })
+});
+
+/**
  * User ID Param Validator
  * For routes with :userId parameter
  */

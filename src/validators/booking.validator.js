@@ -307,10 +307,18 @@ export const addDelaySchema = z.object({
   params: z.object({
     id: z.string().min(1, 'Booking ID is required')
   }),
-  body: z.object({
-    reason: z.string().min(5, 'Delay reason must be at least 5 characters'),
-    estimatedDelay: z.number().positive('Estimated delay must be positive (in minutes)')
-  })
+  body: z
+    .object({
+      reason: z.string().min(5, 'Delay reason must be at least 5 characters'),
+      // Canonical field is `delayTime` (matches booking.delays[].delayTime).
+      // `estimatedDelay` is accepted for older clients.
+      delayTime: z.number().positive('Delay must be positive (in minutes)').optional(),
+      estimatedDelay: z.number().positive('Estimated delay must be positive (in minutes)').optional()
+    })
+    .refine((data) => data.delayTime != null || data.estimatedDelay != null, {
+      message: 'Delay time is required',
+      path: ['delayTime']
+    })
 });
 
 /**

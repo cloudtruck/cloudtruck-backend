@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import User from '../models/user.model.js';
 import Staff from '../models/staff.model.js';
+import RoleTemplate from '../models/roleTemplate.model.js';
+import Permission from '../models/permission.model.js';
 
 dotenv.config();
 
@@ -73,11 +75,36 @@ const main = async () => {
     status: 'active'
   });
 
+  // `internal` is a permission-checked role (see requirePermission), so a Staff
+  // record without permissions would be unable to manage anything. Bootstrap it
+  // with the System Administrator template, mirroring backfill-internal-users.
+  // `super-admin` bypasses permission checks and needs no template.
+  let roleTemplateId;
+  let permissionIds = [];
+  if (role === 'internal') {
+    const template = await RoleTemplate.findOne({
+      templateName: 'System Administrator',
+      isDeleted: false,
+      isActive: true
+    });
+    if (template) {
+      roleTemplateId = template._id;
+      permissionIds = template.permissions;
+    } else {
+      // Fall back to the full permission set so the account is never locked out.
+      permissionIds = (await Permission.find({ isDeleted: false }).select('_id').lean()).map(
+        (permission) => permission._id
+      );
+    }
+  }
+
   await Staff.create({
     user: user._id,
     name,
     department,
     title,
+    roleTemplate: roleTemplateId,
+    permissions: permissionIds,
     isActive: true,
     createdBy: user._id
   });

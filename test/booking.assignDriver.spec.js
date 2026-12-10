@@ -93,7 +93,7 @@ describe('POST /api/v1/bookings/:id/assign-driver', function() {
     expect(ids).to.not.include(String(driver._id));
   });
 
-  it('rolls back booking if a later update (e.g., vehicle.save) fails', async function() {
+  it('rolls back booking if a later atomic update fails', async function() {
     const sinon = (await import('sinon')).default;
 
     const staffUser = await User.create({ role: 'staff', status: 'active', phone: `+15553${Date.now().toString().slice(-6)}` });
@@ -142,13 +142,15 @@ describe('POST /api/v1/bookings/:id/assign-driver', function() {
       verificationStatus: 'verified'
     });
 
-    // Stub vehicle.save to throw
-    const origSave = Vehicle.prototype.save;
-    const stub = sinon.stub(Vehicle.prototype, 'save').callsFake(function() {
-      if (this._id && String(this._id) === String(vehicle._id)) {
-        throw new Error('simulate vehicle save failure');
+    // Stub the vehicle slot claim (findOneAndUpdate) to throw. The assignment
+    // now claims the booking, driver and vehicle slots via findOneAndUpdate,
+    // so simulating a vehicle.save failure is no longer possible.
+    const origFindOneAndUpdate = Vehicle.findOneAndUpdate.bind(Vehicle);
+    const stub = sinon.stub(Vehicle, 'findOneAndUpdate').callsFake(async function(filter, update, options) {
+      if (filter && filter._id && String(filter._id) === String(vehicle._id)) {
+        throw new Error('simulate vehicle claim failure');
       }
-      return origSave.apply(this, arguments);
+      return origFindOneAndUpdate(filter, update, options);
     });
 
     // Attempt assign - should result in 500 and booking should remain unassigned

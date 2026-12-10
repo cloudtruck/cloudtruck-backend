@@ -1,7 +1,7 @@
 import express from 'express';
 import * as organizationController from '../controllers/organization.controller.js';
 import { getAddresses, addAddress, updateAddress, deleteAddress, setPrimaryAddress } from '../controllers/organization.controller.js';
-import { verifyJWT } from '../middlewares/auth.middleware.js';
+import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 
@@ -74,7 +74,7 @@ router.patch(
 );
 
 // Address routes
-router.get('/addresses', getAddresses);
+router.get('/addresses', checkRole('staff', 'internal', 'super-admin'), getAddresses);
 router.post('/addresses', isSuperAdmin, addAddress);
 router.patch('/addresses/:addressId', isSuperAdmin, updateAddress);
 router.delete('/addresses/:addressId', isSuperAdmin, deleteAddress);

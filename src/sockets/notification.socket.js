@@ -1,29 +1,16 @@
-import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import Notification from '../models/notification.model.js';
 import logger from '../utils/logger.js';
+import { authenticateSocket } from '../utils/socketAuth.js';
+
+const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ''));
 
 /**
  * Notification WebSocket Handler
  * Namespace: /notifications
  */
 export default function notificationSocketHandler(io) {
-  // Authentication middleware for Socket.io
-  io.use((socket, next) => {
-    const token = socket.handshake.auth.token || socket.handshake.headers['x-auth-token'];
-
-    if (!token) {
-      return next(new Error('Authentication error: Token missing'));
-    }
-
-    try {
-      const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
-      socket.user = decoded;
-      socket.user.id = decoded._id ? decoded._id.toString() : (decoded.id || decoded.userId);
-      next();
-    } catch (err) {
-      return next(new Error('Authentication error: Invalid token'));
-    }
-  });
+  io.use(authenticateSocket);
 
   io.on('connection', (socket) => {
     const userId = socket.user.id;
@@ -41,15 +28,20 @@ export default function notificationSocketHandler(io) {
      * Auto-derives userId and role from authenticated socket.user
      */
     socket.on('user:join', () => {
-      socket.join(`user:${userId}`);
-      socket.join(`role:${role}`);
+      try {
+        socket.join(`user:${userId}`);
+        socket.join(`role:${role}`);
 
-      logger.info('User joined notification room:', { userId, role, socketId: socket.id });
+        logger.info('User joined notification room:', { userId, role, socketId: socket.id });
 
-      socket.emit('user:joined', {
-        userId,
-        message: 'Successfully joined notification channel'
-      });
+        socket.emit('user:joined', {
+          userId,
+          message: 'Successfully joined notification channel'
+        });
+      } catch (error) {
+        logger.error('Error joining notification room:', error);
+        socket.emit('notification:error', { message: 'Failed to join notification channel' });
+      }
     });
 
     /**
@@ -57,8 +49,17 @@ export default function notificationSocketHandler(io) {
      * Event: notification:read
      * Payload: { notificationId }
      */
-    socket.on('notification:read', async ({ notificationId }) => {
+    socket.on('notification:read', async (payload = {}) => {
       try {
+        const { notificationId } = payload || {};
+
+        if (!isValidObjectId(notificationId)) {
+          return socket.emit('notification:read:acknowledged', {
+            success: false,
+            message: 'Invalid notificationId'
+          });
+        }
+
         const notification = await Notification.findById(notificationId);
 
         if (!notification || notification.user.toString() !== userId) {
@@ -140,10 +141,11 @@ export default function notificationSocketHandler(io) {
      * Event: notifications:list
      * Payload: { offset, limit }
      */
-    socket.on('notifications:list', async ({ offset = 0, limit = 20 } = {}) => {
+    socket.on('notifications:list', async (payload = {}) => {
       try {
-        const safeLimit = Math.min(Math.max(limit, 1), 50);
-        const safeOffset = Math.max(offset, 0);
+        const { offset = 0, limit = 20 } = payload || {};
+        const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
+        const safeOffset = Math.max(Number(offset) || 0, 0);
 
         const [notifications, total] = await Promise.all([
           Notification.find({ user: userId, isDeleted: false })
@@ -175,10 +177,14 @@ export default function notificationSocketHandler(io) {
      * Event: user:leave
      */
     socket.on('user:leave', () => {
-      socket.leave(`user:${userId}`);
-      socket.leave(`role:${role}`);
+      try {
+        socket.leave(`user:${userId}`);
+        socket.leave(`role:${role}`);
 
-      logger.info('User left notification room:', { userId, socketId: socket.id });
+        logger.info('User left notification room:', { userId, socketId: socket.id });
+      } catch (error) {
+        logger.error('Error leaving notification room:', error);
+      }
     });
 
     /**

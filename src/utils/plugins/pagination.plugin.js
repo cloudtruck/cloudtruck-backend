@@ -1,3 +1,5 @@
+import ApiError from '../ApiError.js';
+
 /**
  * Pagination Plugin for Mongoose Schemas
  * 
@@ -180,18 +182,25 @@ export const paginationPlugin = (schema) => {
 
 /**
  * Helper function to parse pagination params from request query
- * 
+ *
  * Usage in controller:
  * const paginationParams = parsePaginationParams(req.query);
  * const result = await Model.paginate(query, paginationParams);
  */
 export const parsePaginationParams = (queryParams = {}) => {
+  const parseJsonParam = (value) => {
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new ApiError(400, 'Invalid sort/populate JSON');
+    }
+  };
   return {
     page: parseInt(queryParams.page) || 1,
     limit: parseInt(queryParams.limit) || 20,
-    sort: queryParams.sort ? JSON.parse(queryParams.sort) : { createdAt: -1 },
+    sort: queryParams.sort ? parseJsonParam(queryParams.sort) : { createdAt: -1 },
     select: queryParams.select || '',
-    populate: queryParams.populate ? JSON.parse(queryParams.populate) : [],
+    populate: queryParams.populate ? parseJsonParam(queryParams.populate) : [],
     lean: queryParams.lean !== 'false' // default true unless explicitly set to false
   };
 };

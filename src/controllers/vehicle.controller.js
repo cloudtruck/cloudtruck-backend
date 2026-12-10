@@ -4,6 +4,33 @@ import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
 import AuditLog from '../models/auditLog.model.js';
 import Vehicle from '../models/vehicle.model.js';
+import Driver from '../models/driver.model.js';
+
+/**
+ * A driver may only read or mutate a vehicle they own or currently operate.
+ * Staff/internal/super-admin callers are gated by requirePermission on the route.
+ * Ownership fields confirmed in vehicle.model.js: owner, ownerRef.{kind,item}, currentDriver.
+ */
+const assertVehicleAccess = async (req, vehicleId) => {
+  if (req.user.role !== 'driver') return;
+
+  const driver = await Driver.findOne({ user: req.user._id, isDeleted: false }).select('_id');
+  if (!driver) throw new ApiError(403, 'Driver profile not found');
+
+  const vehicle = await Vehicle.findOne({
+    _id: vehicleId,
+    isDeleted: false,
+    $or: [
+      { owner: driver._id },
+      { 'ownerRef.kind': 'Driver', 'ownerRef.item': driver._id },
+      { currentDriver: driver._id },
+    ],
+  }).select('_id');
+
+  if (!vehicle) {
+    throw new ApiError(403, 'Access denied - You can only access vehicles you own or operate');
+  }
+};
 
 /**
  * Create Vehicle
@@ -26,6 +53,8 @@ export const createVehicle = asyncHandler(async (req, res) => {
  */
 export const getVehicleById = asyncHandler(async (req, res) => {
   const { id } = req.params;
+
+  await assertVehicleAccess(req, id);
 
   const vehicle = await VehicleService.getVehicleById(id);
 
@@ -173,6 +202,8 @@ export const updateVehicle = asyncHandler(async (req, res) => {
   const updateData = req.body;
   const userId = req.user._id;
 
+  await assertVehicleAccess(req, id);
+
   const vehicle = await VehicleService.updateVehicle(id, updateData, userId);
 
   return res.status(200).json(
@@ -187,6 +218,8 @@ export const updateVehicle = asyncHandler(async (req, res) => {
 export const updateLocation = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { latitude, longitude } = req.body;
+
+  await assertVehicleAccess(req, id);
 
   await VehicleService.updateLocation(id, latitude, longitude);
 
@@ -203,6 +236,8 @@ export const updateAvailability = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { isAvailable } = req.body;
 
+  await assertVehicleAccess(req, id);
+
   const vehicle = await VehicleService.updateAvailability(id, isAvailable);
 
   return res.status(200).json(
@@ -217,6 +252,8 @@ export const updateAvailability = asyncHandler(async (req, res) => {
 export const addMaintenance = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const maintenanceData = req.body;
+
+  await assertVehicleAccess(req, id);
 
   const vehicle = await VehicleService.addMaintenance(id, maintenanceData);
 
@@ -253,6 +290,8 @@ export const getAvailableVehicles = asyncHandler(async (req, res) => {
  */
 export const getVehicleStats = asyncHandler(async (req, res) => {
   const { id } = req.params;
+
+  await assertVehicleAccess(req, id);
 
   const stats = await VehicleService.getVehicleStats(id);
 

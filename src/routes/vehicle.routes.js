@@ -21,6 +21,13 @@ import {
 
 const router = express.Router();
 
+// Staff/internal callers need an explicit permission on shared driver/staff routes.
+// Drivers are narrowed to their own/assigned vehicles by the controller instead.
+const vehicleRead = requirePermission('vehicle', 'read');
+const vehicleUpdate = requirePermission('vehicle', 'update');
+const requirePermissionForStaff = (permission) => (req, res, next) =>
+  req.user.role === 'driver' ? next() : permission(req, res, next);
+
 // Get vehicles belonging to a driver
 router.get('/driver/:driverId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'read'), validate(driverIdParamSchema), vehicleController.getVehiclesByDriver);
 
@@ -40,18 +47,18 @@ router.get('/', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requir
 
 // Staff/Admin routes - CRUD
 router.post('/', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'create'), validate(createVehicleSchema), vehicleController.createVehicle);
-router.get('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(vehicleIdParamSchema), vehicleController.getVehicleById);
-router.get('/:id/stats', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(vehicleIdParamSchema), vehicleController.getVehicleStats);
-router.patch('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(updateVehicleSchema), vehicleController.updateVehicle);
+router.get('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(vehicleRead), validate(vehicleIdParamSchema), vehicleController.getVehicleById);
+router.get('/:id/stats', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(vehicleRead), validate(vehicleIdParamSchema), vehicleController.getVehicleStats);
+router.patch('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(vehicleUpdate), validate(updateVehicleSchema), vehicleController.updateVehicle);
 
 // Staff/Admin routes - verification
 router.post('/:id/verify', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'verify'), validate(verifyVehicleSchema), vehicleController.verifyVehicle);
 router.post('/:id/reject', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'verify'), validate(rejectVehicleSchema), vehicleController.rejectVehicle);
 
 // Staff/Admin routes - operations
-router.post('/:id/location', verifyJWT, checkRole('staff', 'driver', 'internal', 'super-admin'), validate(updateLocationSchema), vehicleController.updateLocation);
-router.patch('/:id/availability', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(updateAvailabilitySchema), vehicleController.updateAvailability);
-router.post('/:id/maintenance', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(addMaintenanceSchema), vehicleController.addMaintenance);
+router.post('/:id/location', verifyJWT, checkRole('staff', 'driver', 'internal', 'super-admin'), requirePermissionForStaff(vehicleUpdate), validate(updateLocationSchema), vehicleController.updateLocation);
+router.patch('/:id/availability', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(vehicleUpdate), validate(updateAvailabilitySchema), vehicleController.updateAvailability);
+router.post('/:id/maintenance', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(vehicleUpdate), validate(addMaintenanceSchema), vehicleController.addMaintenance);
 
 // Notes / comments
 router.post('/:id/notes', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'create'), vehicleController.addVehicleNote);

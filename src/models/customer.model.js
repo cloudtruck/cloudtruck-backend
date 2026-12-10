@@ -45,6 +45,10 @@ const customerSchema = new mongoose.Schema({
     currency: { type: String, default: 'INR' },
     utilized: { type: Number, default: 0 }
   },
+
+  // Amount owed to the organization. Adjusted atomically ($inc) on payment
+  // settlement and refund reversal in PaymentService.
+  outstandingAmount: { type: Number, default: 0 },
   
   // Payment Terms
   paymentTerms: {

@@ -29,6 +29,13 @@ import { upload } from '../middlewares/upload.middleware.js';
 
 const router = express.Router();
 
+// Drivers are narrowed to their own Driver record by the controller; staff/internal
+// callers need an explicit permission on the shared driver/staff routes.
+const driverRead = requirePermission('driver', 'read');
+const driverUpdate = requirePermission('driver', 'update');
+const requirePermissionForStaff = (permission) => (req, res, next) =>
+  req.user.role === 'driver' ? next() : permission(req, res, next);
+
 // Public/Staff routes
 router.get('/nearby', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'read'), validate(getNearbyDriversQuerySchema), driverController.getNearbyDrivers);
 
@@ -63,14 +70,14 @@ router.get('/available', verifyJWT, checkRole('staff', 'internal', 'super-admin'
 // Explicit user-based lookup
 router.get('/by-user/:userId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'read'), validate(userIdParamSchema), driverController.getDriverByUser);
 // Primary lookup by driver document id (document-first, then fallback to user)
-router.get('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(driverIdParamSchema), driverController.getDriverById);
-router.get('/:id/performance', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(getPerformanceQuerySchema), driverController.getPerformanceReport);
-router.get('/:id/trip-history', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(getTripHistoryQuerySchema), driverController.getTripHistory);
+router.get('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverRead), validate(driverIdParamSchema), driverController.getDriverById);
+router.get('/:id/performance', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverRead), validate(getPerformanceQuerySchema), driverController.getPerformanceReport);
+router.get('/:id/trip-history', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverRead), validate(getTripHistoryQuerySchema), driverController.getTripHistory);
 
 // Staff/Admin routes - update
 router.patch('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(updateDriverSchema), driverController.updateDriver);
-router.post('/:id/location', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(updateLocationSchema), driverController.updateLocation);
-router.patch('/:id/availability', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(updateAvailabilitySchema), driverController.updateAvailability);
+router.post('/:id/location', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverUpdate), validate(updateLocationSchema), driverController.updateLocation);
+router.patch('/:id/availability', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverUpdate), validate(updateAvailabilitySchema), driverController.updateAvailability);
 
 // Staff/Admin routes - verification and management
 router.post('/:id/verify', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'approve'), validate(driverIdParamSchema), driverController.verifyDriver);

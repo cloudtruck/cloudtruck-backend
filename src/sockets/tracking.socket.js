@@ -1,10 +1,40 @@
-import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import throttle from 'lodash/throttle.js';
 import TrackingService from '../services/tracking.service.js';
 import Booking from '../models/booking.model.js';
 import Driver from '../models/driver.model.js';
 import logger from '../utils/logger.js';
 import { canViewTracking, isAssignedDriver } from '../utils/bookingAccess.js';
+import { authenticateSocket } from '../utils/socketAuth.js';
+
+const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ''));
+
+const isStaffRole = (role) => ['staff', 'internal', 'super-admin'].includes(role);
+
+const canControlDriverRoom = async (socketUser, bookingId, driverId) => {
+  if (!isValidObjectId(bookingId) || !isValidObjectId(driverId)) {
+    return { ok: false, message: 'Invalid bookingId or driverId' };
+  }
+
+  const booking = await Booking.findById(bookingId).select('driver').lean();
+  if (!booking) {
+    return { ok: false, message: 'Booking not found' };
+  }
+
+  if (String(booking.driver) !== String(driverId)) {
+    return { ok: false, message: 'Driver is not assigned to this booking' };
+  }
+
+  if (isStaffRole(socketUser?.role)) {
+    return { ok: true, booking };
+  }
+
+  if (await isAssignedDriver(socketUser, booking)) {
+    return { ok: true, booking };
+  }
+
+  return { ok: false, message: 'Unauthorized: not allowed to control this driver room' };
+};
 
 /**
  * Tracking WebSocket Handler
@@ -12,23 +42,7 @@ import { canViewTracking, isAssignedDriver } from '../utils/bookingAccess.js';
  */
 export default function trackingSocketHandler(io) {
   // Authentication middleware for Socket.io
-  io.use((socket, next) => {
-    const token = socket.handshake.auth.token || socket.handshake.headers['x-auth-token'];
-
-    if (!token) {
-      return next(new Error('Authentication error: Token missing'));
-    }
-
-    try {
-      const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
-      // Normalize user object: some tokens use _id while existing code expects id
-      socket.user = decoded;
-      socket.user.id = decoded._id ? decoded._id.toString() : (decoded.id || decoded.userId);
-      next();
-    } catch (err) {
-      return next(new Error('Authentication error: Invalid token'));
-    }
-  });
+  io.use(authenticateSocket);
 
   io.on('connection', (socket) => {
     logger.info('Client connected to tracking namespace:', {
@@ -38,9 +52,13 @@ export default function trackingSocketHandler(io) {
     });
 
     // Throttled update handler per socket to prevent spamming (max 1 per 10s)
-    const handleLocationUpdate = async (data) => {
+    const handleLocationUpdate = async (data = {}) => {
       try {
-        const { bookingId, latitude, longitude, accuracy, speed, heading, battery, networkType } = data;
+        const { bookingId, latitude, longitude, accuracy, speed, heading, battery, networkType } = data || {};
+
+        if (!isValidObjectId(bookingId)) {
+          return socket.emit('location:error', { success: false, message: 'Invalid bookingId' });
+        }
 
         // Resolve the booking and its driver record
         const booking = await Booking.findById(bookingId).populate('driver');
@@ -104,20 +122,12 @@ export default function trackingSocketHandler(io) {
      * Event: driver:join
      * Payload: { driverId, bookingId }
      */
-    socket.on('driver:join', async ({ driverId, bookingId }) => {
+    socket.on('driver:join', async (payload = {}) => {
       try {
-        // Security check: Only the driver themselves or staff can join as driver
-        if (socket.user.role === 'driver') {
-          const booking = await Booking.findById(bookingId).select('driver').lean();
-          const isBoundDriver = booking && String(booking.driver) === String(driverId);
-          if (!isBoundDriver || !(await isAssignedDriver(socket.user, booking))) {
-            logger.warn('Driver authorization failed:', {
-              bookingId,
-              driverId,
-              socketId: socket.id
-            });
-            return socket.emit('location:error', { message: 'Unauthorized driver join' });
-          }
+        const { driverId, bookingId } = payload || {};
+        const access = await canControlDriverRoom(socket.user, bookingId, driverId);
+        if (!access.ok) {
+          return socket.emit('location:error', { message: access.message });
         }
 
         socket.join(`booking:${bookingId}`);
@@ -160,8 +170,13 @@ export default function trackingSocketHandler(io) {
      * Event: watcher:join
      * Payload: { userId, bookingId, role }
      */
-    socket.on('watcher:join', async ({ userId, bookingId, role }) => {
+    socket.on('watcher:join', async (payload = {}) => {
       try {
+        const { userId, bookingId, role } = payload || {};
+        if (!isValidObjectId(bookingId)) {
+          return socket.emit('location:error', { message: 'Invalid bookingId' });
+        }
+
         // Bug 2 fix: verify the requesting user has access to this booking
         const booking = await Booking.findById(bookingId)
           .select('customer driver supplierEntity vehicle')
@@ -205,19 +220,25 @@ export default function trackingSocketHandler(io) {
      * Event: location:update
      * Payload: { bookingId, driverId, latitude, longitude, accuracy, speed, heading, battery, networkType }
      */
-    socket.on('location:update', (data) => {
-      // Bug 3 fix: accuracy check runs on EVERY ping, before the throttle gate.
-      // This ensures low-accuracy pings are always acknowledged (not silently dropped by throttle).
-      const MAX_ACCURACY_METERS = 100;
-      if (data.accuracy !== undefined && data.accuracy > MAX_ACCURACY_METERS) {
-        return socket.emit('location:acknowledged', {
-          success: true,
-          filtered: true,
-          reason: `GPS accuracy too low (${data.accuracy}m > ${MAX_ACCURACY_METERS}m). Update discarded.`
-        });
-      }
+    socket.on('location:update', (payload = {}) => {
+      try {
+        const data = payload || {};
+        // Bug 3 fix: accuracy check runs on EVERY ping, before the throttle gate.
+        // This ensures low-accuracy pings are always acknowledged (not silently dropped by throttle).
+        const MAX_ACCURACY_METERS = 100;
+        if (data.accuracy !== undefined && data.accuracy > MAX_ACCURACY_METERS) {
+          return socket.emit('location:acknowledged', {
+            success: true,
+            filtered: true,
+            reason: `GPS accuracy too low (${data.accuracy}m > ${MAX_ACCURACY_METERS}m). Update discarded.`
+          });
+        }
 
-      throttledUpdate(data);
+        throttledUpdate(data);
+      } catch (error) {
+        logger.error('location:update handler error:', error);
+        socket.emit('location:error', { success: false, message: 'Failed to process location update' });
+      }
     });
 
     /**
@@ -225,11 +246,17 @@ export default function trackingSocketHandler(io) {
      * Event: driver:leave
      * Payload: { driverId, bookingId }
      */
-    socket.on('driver:leave', async ({ driverId, bookingId }) => {
-      socket.leave(`booking:${bookingId}`);
-      socket.leave(`driver:${driverId}`);
-
+    socket.on('driver:leave', async (payload = {}) => {
       try {
+        const { driverId, bookingId } = payload || {};
+        const access = await canControlDriverRoom(socket.user, bookingId, driverId);
+        if (!access.ok) {
+          return socket.emit('location:error', { message: access.message });
+        }
+
+        socket.leave(`booking:${bookingId}`);
+        socket.leave(`driver:${driverId}`);
+
         await Driver.findByIdAndUpdate(driverId, {
           isOnline: false,
           lastSeenAt: new Date()
@@ -243,6 +270,7 @@ export default function trackingSocketHandler(io) {
         });
       } catch (error) {
         logger.error('Error updating driver status on leave:', error);
+        socket.emit('location:error', { message: 'Failed to leave booking tracking' });
       }
     });
 
@@ -251,10 +279,15 @@ export default function trackingSocketHandler(io) {
      * Event: watcher:leave
      * Payload: { userId, bookingId }
      */
-    socket.on('watcher:leave', ({ userId, bookingId }) => {
-      socket.leave(`booking:${bookingId}`);
-
-      logger.info('Watcher left booking room:', { userId, bookingId, socketId: socket.id });
+    socket.on('watcher:leave', (payload = {}) => {
+      try {
+        const { userId, bookingId } = payload || {};
+        if (!isValidObjectId(bookingId)) return;
+        socket.leave(`booking:${bookingId}`);
+        logger.info('Watcher left booking room:', { userId, bookingId, socketId: socket.id });
+      } catch (error) {
+        logger.error('watcher:leave error:', error);
+      }
     });
 
     /**
@@ -262,8 +295,13 @@ export default function trackingSocketHandler(io) {
      * Event: location:request
      * Payload: { bookingId }
      */
-    socket.on('location:request', async ({ bookingId }) => {
+    socket.on('location:request', async (payload = {}) => {
       try {
+        const { bookingId } = payload || {};
+        if (!isValidObjectId(bookingId)) {
+          return socket.emit('location:response', { success: false, message: 'Invalid bookingId' });
+        }
+
         const booking = await Booking.findById(bookingId)
           .select('customer driver supplierEntity vehicle')
           .lean();

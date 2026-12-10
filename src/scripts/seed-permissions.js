@@ -407,6 +407,17 @@ const permissions = [
   },
 
   // ============================================================================
+  // AUDIT LOG PERMISSIONS
+  // ============================================================================
+  {
+    key: 'audit.read',
+    name: 'View Audit Logs',
+    description: 'Read audit logs, entity histories and activity statistics',
+    resource: 'audit',
+    action: 'read'
+  },
+
+  // ============================================================================
   // TRACKING PERMISSIONS
   // ============================================================================
   {

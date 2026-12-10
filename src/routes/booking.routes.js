@@ -46,7 +46,7 @@ router.get('/dashboard/ring-counts', verifyJWT, checkRole('staff', 'internal', '
 router.get('/', verifyJWT, requirePermission('booking', 'read'), validate(getBookingsQuerySchema), bookingController.getAllBookings);
 
 // Available loads for drivers (Fix 6) — must be BEFORE /:id to avoid path collision
-router.get('/available-loads', verifyJWT, checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'), validate(getAvailableLoadsQuerySchema), bookingController.getAvailableLoads);
+router.get('/available-loads', verifyJWT, checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'), requirePermission('booking', 'read'), validate(getAvailableLoadsQuerySchema), bookingController.getAvailableLoads);
 
 // Unloading trucks — trucks at destination whose drop city matches indent pickup city
 router.get('/unloading-trucks', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('booking', 'read'), validate(getUnloadingTrucksQuerySchema), bookingController.getUnloadingTrucks);
@@ -54,7 +54,7 @@ router.get('/unloading-trucks', verifyJWT, checkRole('staff', 'internal', 'super
 router.get('/:id', verifyJWT, bookingController.getBookingById);
 
 // Driver invoice — after /:id so it matches /:id/driver-invoice correctly
-router.get('/:id/driver-invoice', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), bookingController.getDriverInvoice);
+router.get('/:id/driver-invoice', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermission('booking', 'read'), bookingController.getDriverInvoice);
 
 // LR (Loading Memo) PDF — generate (cached), download stream
 router.get('/:id/generate-lr', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('booking', 'read'), bookingController.generateLR);
@@ -80,6 +80,7 @@ router.patch(
   '/:id/status',
   verifyJWT,
   checkRole('staff', 'driver', 'internal', 'super-admin'),
+  requirePermission('booking', 'update'),
   validate(updateStatusSchema),
   bookingController.updateStatus
 );
@@ -108,15 +109,29 @@ router.post(
   '/:id/delay',
   verifyJWT,
   checkRole('driver', 'staff', 'internal', 'super-admin'),
+  requirePermission('booking', 'update'),
   validate(addDelaySchema),
   bookingController.addDelay
 );
+
+// Issue 1.8: staff/internal need booking.manage for express-interest, but the
+// route is primarily a driver/supplier action. Those roles are narrowed to their
+// own records in the service, and their implicit permissions do not include
+// booking.manage, so apply the permission guard only to staff/internal.
+const requireBookingManageForBackOffice = (req, res, next) => {
+  const role = req.user?.role;
+  if (role === 'staff' || role === 'internal') {
+    return requirePermission('booking', 'manage')(req, res, next);
+  }
+  return next();
+};
 
 // Driver - express interest in available load (Fix 7)
 router.post(
   '/:id/express-interest',
   verifyJWT,
   checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  requireBookingManageForBackOffice,
   bookingController.expressInterest
 );
 

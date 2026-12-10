@@ -8,9 +8,9 @@ import ApiResponse from '../utils/ApiResponse.js';
  */
 export const createStaff = asyncHandler(async (req, res) => {
   const staffData = req.body;
-  const createdBy = req.user._id;
+  const actingUser = req.user;
 
-  const staff = await StaffService.createStaff(staffData, createdBy);
+  const staff = await StaffService.createStaff(staffData, actingUser);
 
   return res.status(201).json(
     new ApiResponse(201, staff, 'Staff profile created successfully')
@@ -71,9 +71,9 @@ export const getAllStaff = asyncHandler(async (req, res) => {
 export const updateStaff = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const updateData = req.body;
-  const userId = req.user._id;
+  const actingUser = req.user;
 
-  const staff = await StaffService.updateStaff(id, updateData, userId);
+  const staff = await StaffService.updateStaff(id, updateData, actingUser);
 
   return res.status(200).json(
     new ApiResponse(200, staff, 'Staff updated successfully')
@@ -87,9 +87,9 @@ export const updateStaff = asyncHandler(async (req, res) => {
 export const assignPermissions = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { permissionIds } = req.body;
-  const userId = req.user._id;
+  const actingUser = req.user;
 
-  const staff = await StaffService.assignPermissions(id, permissionIds, userId);
+  const staff = await StaffService.assignPermissions(id, permissionIds, actingUser);
 
   return res.status(200).json(
     new ApiResponse(200, staff, 'Permissions assigned successfully')
@@ -207,9 +207,9 @@ export const getMyTeam = asyncHandler(async (req, res) => {
 export const setActiveStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { isActive } = req.body;
-  const userId = req.user._id;
+  const actingUser = req.user;
 
-  const staff = await StaffService.setActiveStatus(id, isActive, userId);
+  const staff = await StaffService.setActiveStatus(id, isActive, actingUser);
 
   return res.status(200).json(
     new ApiResponse(200, staff, 'Active status updated successfully')
@@ -222,9 +222,9 @@ export const setActiveStatus = asyncHandler(async (req, res) => {
  */
 export const deleteStaff = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const deletedBy = req.user._id;
+  const actingUser = req.user;
 
-  const staff = await StaffService.deleteStaff(id, deletedBy);
+  const staff = await StaffService.deleteStaff(id, actingUser);
 
   return res.status(200).json(
     new ApiResponse(200, staff, 'Staff deleted successfully')

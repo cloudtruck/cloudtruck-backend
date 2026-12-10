@@ -1,5 +1,6 @@
 import SupplierPaymentService from '../services/supplierPayment.service.js';
 import Supplier from '../models/supplier.model.js';
+import ApiError from '../utils/ApiError.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import asyncHandler from '../utils/asyncHandler.js';
 
@@ -30,7 +31,8 @@ export const getPayments = asyncHandler(async (req, res) => {
   let resolvedSupplierId = supplierId;
   if (req.user.role === 'supplier') {
     const supplierDoc = await Supplier.findOne({ user: req.user._id }).select('_id');
-    resolvedSupplierId = supplierDoc?._id;
+    if (!supplierDoc) throw new ApiError(404, 'Supplier not found');
+    resolvedSupplierId = supplierDoc._id;
   }
 
   const result = await SupplierPaymentService.getPayments(
@@ -38,8 +40,8 @@ export const getPayments = asyncHandler(async (req, res) => {
     { page, limit, sort }
   );
   res.json(new ApiResponse(200, {
-    items: result.docs,
-    pagination: { total: result.totalDocs, page: result.page, limit: result.limit, pages: result.totalPages },
+    items: result.data,
+    pagination: result.pagination,
   }));
 });
 

@@ -3,7 +3,7 @@ import * as authController from '../controllers/auth.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
-import { otpLimiter, otpVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { authLimiter, otpLimiter, otpVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import {
   sendOTPSchema,
@@ -13,6 +13,7 @@ import {
   refreshTokenSchema,
   changePasswordSchema,
   resetPasswordSchema,
+  consumePasswordResetSchema,
   updateLanguageSchema,
   userIdParamSchema
 } from '../validators/auth.validator.js';
@@ -23,9 +24,10 @@ const router = express.Router();
 router.post('/otp/send', otpLimiter, validate(sendOTPSchema), authController.sendOTP);
 router.post('/otp/resend', otpLimiter, validate(sendOTPSchema), authController.resendOTP);
 router.post('/otp/verify', otpVerifyLimiter, validate(verifyOTPSchema), authController.verifyOTP);
-router.post('/login/staff', validate(staffLoginSchema), authController.staffLogin);
-router.post('/refresh-token', validate(refreshTokenSchema), authController.refreshAccessToken);
-router.post('/reset-password', validate(resetPasswordSchema), authController.resetPassword);
+router.post('/login/staff', authLimiter, validate(staffLoginSchema), authController.staffLogin);
+router.post('/refresh-token', authLimiter, validate(refreshTokenSchema), authController.refreshAccessToken);
+router.post('/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
+router.post('/reset-password/consume', authLimiter, validate(consumePasswordResetSchema), authController.consumePasswordReset);
 
 // Protected routes
 router.post('/logout', verifyJWT, authController.logout);

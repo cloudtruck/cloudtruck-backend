@@ -106,7 +106,7 @@ const logPaymentAudit = (req, { action, entityId, before, after, description, se
     severity,
     tags,
     ...getRequestAuditMetadata(req)
-  });
+  }).catch((err) => logger.error('Payment audit log failed:', err));
 };
 
 /**
@@ -130,7 +130,7 @@ export const createPaymentOrder = asyncHandler(async (req, res) => {
   // Optional: if client provided returnUrl, initiate payment immediately and return url.
   // This keeps controller thin while supporting a single-call checkout flow.
   if (returnUrl) {
-    const initResult = await PaymentService.initiatePhonePePayment(payment._id, returnUrl);
+    const initResult = await PaymentService.initiatePhonePePayment(payment._id, returnUrl, req.user._id);
 
     logPaymentAudit(req, {
       action: 'UPDATE_PAYMENT',
@@ -157,7 +157,7 @@ export const initiatePhonePePayment = asyncHandler(async (req, res) => {
   const { paymentId } = req.body;
   const returnUrl = req.body.returnUrl || `${process.env.FRONTEND_URL}/payment/callback`;
 
-  const result = await PaymentService.initiatePhonePePayment(paymentId, returnUrl);
+  const result = await PaymentService.initiatePhonePePayment(paymentId, returnUrl, req.user._id);
 
   logPaymentAudit(req, {
     action: 'UPDATE_PAYMENT',

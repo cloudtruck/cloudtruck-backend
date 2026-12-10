@@ -5,57 +5,60 @@ import ApiError from '../utils/ApiError.js';
 import jwt from 'jsonwebtoken';
 import { normalizePhone } from '../utils/phone.js';
 
-/**
- * Custom key generator for rate limiter
- * Uses user ID if authenticated, otherwise IP address
- */
-const keyGenerator = (req) => {
-  // Try to get user from token if not already present
-  if (!req.user && req.headers.authorization) {
-    try {
-      const token = req.headers.authorization.split(' ')[1];
-      const decoded = jwt.decode(token);
-      if (decoded && decoded._id) {
-        return `user:${decoded._id}`;
-      }
-    } catch (err) {
-      // Ignore errors in decoding
-    }
+const envInt = (name, fallback) => {
+  const n = Number.parseInt(process.env[name], 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+// Suite-wide limiters are inert under test: every spec would otherwise share one
+// memory-store window and start failing unrelated assertions with 429. The
+// per-feature limiters (OTP, tracking, upload, payment) stay active because their
+// own specs assert enforcement.
+const skipInTest = () => process.env.NODE_ENV === 'test';
+
+const getBearerToken = (req) => {
+  const header = req.headers?.authorization;
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  return token || null;
+};
+
+const getVerifiedAuth = (req) => {
+  if (req.user?._id) {
+    return { id: String(req.user._id), role: req.user.role };
   }
 
-  // Use user ID if authenticated
-  if (req.user && req.user._id) {
-    return `user:${req.user._id}`;
+  const token = getBearerToken(req);
+  if (!token || !process.env.ACCESS_TOKEN_SECRET) return null;
+
+  try {
+    const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+    if (!decoded?._id) return null;
+    return { id: String(decoded._id), role: decoded.role };
+  } catch {
+    return null;
   }
-  // Fall back to IP address
-  return req.ip || req.connection.remoteAddress;
+};
+
+/**
+ * Custom key generator for rate limiter
+ * Uses verified user identity when available, otherwise IP address.
+ */
+const keyGenerator = (req) => {
+  const auth = getVerifiedAuth(req);
+  if (auth?.id) {
+    return `user:${auth.id}`;
+  }
+  return req.ip || req.connection?.remoteAddress;
 };
 
 /**
  * Check if user is admin or staff
  */
 const isAdminOrStaff = (req) => {
-  // If req.user is already populated
-  if (req.user) {
-    const role = req.user.role?.toLowerCase();
-    return ['admin', 'super-admin', 'staff', 'operations'].includes(role);
-  }
-
-  // Check token if not populated
-  if (req.headers.authorization) {
-    try {
-      const token = req.headers.authorization.split(' ')[1];
-      const decoded = jwt.decode(token);
-      if (decoded && decoded.role) {
-        const role = decoded.role.toLowerCase();
-        return ['admin', 'super-admin', 'staff', 'operations'].includes(role);
-      }
-    } catch (err) {
-      // Ignore
-    }
-  }
-
-  return false;
+  const auth = getVerifiedAuth(req);
+  const role = String(auth?.role || '').toLowerCase();
+  return ['admin', 'super-admin', 'staff', 'operations', 'internal'].includes(role);
 };
 
 /**
@@ -63,7 +66,7 @@ const isAdminOrStaff = (req) => {
  */
 const handler = (req, res) => {
   throw new ApiError(
-    429, 
+    429,
     'Too many requests from this IP/user, please try again later'
   );
 };
@@ -100,19 +103,19 @@ const createRedisStore = (prefix) => {
 /**
  * Global Rate Limiter
  * Applies to all routes
- * Limits: 
+ * Limits:
  * - Admin/Staff: 1000 requests per 15 minutes
  * - Regular users: 200 requests per 15 minutes
  */
 export const globalLimiter = rateLimit({
-  windowMs: process.env.RATE_LIMIT_WINDOW_MS | 15 * 60 * 1000, // 15 minutes
+  windowMs: envInt('RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000), // 15 minutes
   max: async (req) => {
     // Higher limits for admin/staff users
     if (isAdminOrStaff(req)) {
-      return parseInt(process.env.ADMIN_RATE_LIMIT) || 1000;
+      return envInt('ADMIN_RATE_LIMIT', 1000);
     }
     // Standard limits for regular users
-    return parseInt(process.env.GLOBAL_RATE_LIMIT) || 200;
+    return envInt('GLOBAL_RATE_LIMIT', 200);
   },
   message: 'Too many requests from this IP, please try again later',
   standardHeaders: true, // Return rate limit info in `RateLimit-*` headers
@@ -120,6 +123,7 @@ export const globalLimiter = rateLimit({
   keyGenerator,
   handler,
   skip: (req) => {
+    if (skipInTest()) return true;
     // Skip rate limiting for health check endpoint
     return req.path === '/health' || req.path === '/api/v1/health';
   },
@@ -137,7 +141,8 @@ export const authLimiter = rateLimit({
   max: 5, // Limit each IP to 5 login requests per windowMs
   message: 'Too many authentication attempts, please try again later',
   skipSuccessfulRequests: false, // Count all requests, even successful ones
-  keyGenerator: (req) => req.ip || req.connection.remoteAddress,
+  keyGenerator: (req) => req.ip || req.connection?.remoteAddress,
+  skip: skipInTest,
   handler,
   store: createRedisStore('rl:auth:')
 });
@@ -150,12 +155,7 @@ export const authLimiter = rateLimit({
  */
 const otpPhoneKey = (prefix) => (req) => {
   const phone = normalizePhone(req.body?.phone || req.query?.phone);
-  return phone ? `${prefix}${phone}` : (req.ip || req.connection.remoteAddress);
-};
-
-const envInt = (name, fallback) => {
-  const n = parseInt(process.env[name], 10);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+  return phone ? `${prefix}${phone}` : (req.ip || req.connection?.remoteAddress);
 };
 
 export const otpLimiter = rateLimit({
@@ -232,13 +232,14 @@ export const apiLimiter = rateLimit({
   max: async (req) => {
     // Higher limits for admin/staff users
     if (isAdminOrStaff(req)) {
-      return parseInt(process.env.ADMIN_API_RATE_LIMIT) || 300;
+      return envInt('ADMIN_API_RATE_LIMIT', 300);
     }
     // Standard limits for regular users
     return 60;
   },
   message: 'Too many requests, please try again later',
   keyGenerator,
+  skip: skipInTest,
   handler,
   store: createRedisStore('rl:api:')
 });
@@ -257,14 +258,3 @@ export const trackingLimiter = rateLimit({
   handler,
   store: createRedisStore('rl:tracking:')
 });
-
-export default {
-  globalLimiter,
-  authLimiter,
-  otpLimiter,
-  otpVerifyLimiter,
-  uploadLimiter,
-  paymentLimiter,
-  apiLimiter,
-  trackingLimiter
-};

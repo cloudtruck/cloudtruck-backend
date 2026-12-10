@@ -223,7 +223,8 @@ export const getMyDashboard = asyncHandler(async (req, res) => {
  * GET /api/v1/customers/:id/bookings
  */
 export const getBookingHistory = asyncHandler(async (req, res) => {
-  const customer = await CustomerService.getCustomerById(req.user._id);
+  const targetCustomerId = req.user.role === 'customer' ? req.user._id : req.params.id;
+  const customer = await CustomerService.getCustomerById(targetCustomerId);
   const { status, startDate, endDate, page, limit, sort } = req.query;
 
   const filters = {

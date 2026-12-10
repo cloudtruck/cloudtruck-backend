@@ -100,7 +100,12 @@ router.post(
 );
 
 // Get all documents for booking
-router.get('/booking/:bookingId', validate(bookingIdParamSchema), documentController.getBookingDocuments);
+router.get(
+  '/booking/:bookingId',
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  validate(bookingIdParamSchema),
+  documentController.getBookingDocuments
+);
 
 // Get POD for booking (customer, driver, staff)
 router.get(
@@ -135,6 +140,11 @@ router.get(
 );
 
 // Get signed download URL
-router.get('/signed-url/:cloudinaryId', validate(getSignedUrlSchema), documentController.getSignedUrl);
+router.get(
+  '/signed-url/:cloudinaryId',
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  validate(getSignedUrlSchema),
+  documentController.getSignedUrl
+);
 
 export default router;

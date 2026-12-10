@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import app from '../src/app.js';
 import User from '../src/models/user.model.js';
 import Staff from '../src/models/staff.model.js';
@@ -8,9 +8,22 @@ import Permission from '../src/models/permission.model.js';
 let mongoServer;
 
 export const startTestDB = async () => {
-  if (mongoose.connection.readyState !== 0) return;
+  // A live shared server means a previous spec's connection is still usable.
+  if (mongoose.connection.readyState !== 0 && mongoServer) return;
 
-  mongoServer = await MongoMemoryServer.create();
+  // Stale connection left over from a previous spec's teardown: force a
+  // disconnect and recreate the (transaction-capable) replica set.
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect().catch(() => {});
+  }
+  if (mongoServer) {
+    try {
+      await mongoServer.stop();
+    } catch {
+      // already stopped
+    }
+  }
+  mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   const uri = mongoServer.getUri();
   await mongoose.connect(uri);
 };
@@ -25,7 +38,7 @@ export const stopTestDB = async () => {
   }
 };
 
-const STAFF_TEST_PERMISSIONS = [
+export const STAFF_TEST_PERMISSIONS = [
   ['booking', 'assign'], ['booking', 'create'], ['booking', 'read'], ['booking', 'update-status'], ['booking', 'update'],
   ['customer', 'approve'], ['customer', 'create'], ['customer', 'delete'], ['customer', 'read'], ['customer', 'update'],
   ['document', 'delete'], ['document', 'read'],
@@ -42,7 +55,16 @@ const STAFF_TEST_PERMISSIONS = [
   ['vehicle', 'create'], ['vehicle', 'delete'], ['vehicle', 'read'], ['vehicle', 'verify'],
 ];
 
-export const makeAuthHeaderForRole = async (role) => {
+/**
+ * Make a user for `role` and return a Bearer header.
+ *
+ * `staff` always gets a Staff record with the full test permission set, because
+ * route guards resolve permissions from that record. Internal users do NOT get
+ * one by default (internal.bypass.spec.js asserts an ungranted internal is
+ * denied); pass `{ grantStaffPermissions: true }` when a test needs an internal
+ * user that actually holds the permissions under test.
+ */
+export const makeAuthHeaderForRole = async (role, { grantStaffPermissions = false } = {}) => {
   const data = { role, status: 'active' };
   // driver/customer roles require phone
   if (['customer', 'driver'].includes(role)) {
@@ -52,7 +74,7 @@ export const makeAuthHeaderForRole = async (role) => {
 
   // Staff users in tests are granted the full permission set used by the
   // route guards so that RBAC does not mask unrelated test assertions.
-  if (role === 'staff') {
+  if (role === 'staff' || grantStaffPermissions) {
     const permissionIds = [];
     for (const [resource, action] of STAFF_TEST_PERMISSIONS) {
       const key = `${resource}.${action}`;

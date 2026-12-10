@@ -19,6 +19,7 @@ const seed = async () => {
     { key: 'user.manage', name: 'Manage users', resource: 'user', action: 'manage' },
     { key: 'staff.manage', name: 'Manage staff', resource: 'staff', action: 'manage' },
     { key: 'reports.read', name: 'View reports', resource: 'reports', action: 'read' },
+    { key: 'audit.read', name: 'View audit logs', resource: 'audit', action: 'read' },
     // E-way Bill permissions
     { key: 'eway-bill.create', name: 'Create E-way bill', resource: 'eway-bill', action: 'create' },
     { key: 'eway-bill.read', name: 'View E-way bill', resource: 'eway-bill', action: 'read' },

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import axios from 'axios';
+import mongoose from 'mongoose';
 import Payment from '../models/payment.model.js';
 import Booking from '../models/booking.model.js';
 import Customer from '../models/customer.model.js';
@@ -13,6 +14,47 @@ const PHONEPE_CONFIG = {
   saltKey: process.env.PHONEPE_SALT_KEY,
   saltIndex: process.env.PHONEPE_SALT_INDEX,
   apiUrl: process.env.PHONEPE_API_URL || 'https://api.phonepe.com/apis/hermes'
+};
+
+/** Sum refunds that still count against the refundable cap (everything except failed). */
+const sumNonFailedRefunds = (refunds = []) =>
+  (Array.isArray(refunds) ? refunds : [])
+    .filter((r) => r?.status !== 'failed')
+    .reduce((sum, r) => sum + (Number(r?.amount) || 0), 0);
+
+/** Origins a payment return URL may point at, built from ALLOWED_ORIGINS. */
+const allowedReturnOrigins = () =>
+  (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .map((origin) => {
+      try {
+        return new URL(origin).origin;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+
+/** Validate a user-supplied payment return URL against the origin allowlist. */
+const validateReturnUrl = (returnUrl) => {
+  let parsed;
+  try {
+    parsed = new URL(returnUrl);
+  } catch {
+    throw new ApiError(400, 'Invalid return URL');
+  }
+
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new ApiError(400, 'Invalid return URL');
+  }
+
+  if (!allowedReturnOrigins().includes(parsed.origin)) {
+    throw new ApiError(400, 'Return URL origin is not allowed');
+  }
+
+  return returnUrl;
 };
 
 class PaymentService {
@@ -34,7 +76,9 @@ class PaymentService {
    * @returns {Boolean}
    */
   static verifyChecksum(checksum, payload) {
-    const expectedChecksum = this.generateChecksum(payload);
+    // PhonePe S2S callback checksum: SHA256(base64Response + saltKey) + '###' + saltIndex
+    const sha256 = crypto.createHash('sha256').update(payload + PHONEPE_CONFIG.saltKey).digest('hex');
+    const expectedChecksum = `${sha256}###${PHONEPE_CONFIG.saltIndex}`;
     return checksum === expectedChecksum;
   }
 
@@ -53,6 +97,11 @@ class PaymentService {
     // Resolve the Customer profile from the user.
     const customer = await Customer.findOne({ user: customerId, isDeleted: false });
     if (!customer) throw new ApiError(404, 'Customer not found');
+
+    // The booking must belong to this customer.
+    if (!booking.customer?.equals(customer._id)) {
+      throw new ApiError(403, 'You can only create payments for your own bookings');
+    }
 
     // Generate transaction ID
     const merchantTransactionId = `TXN${Date.now()}${Math.random().toString(36).substring(7)}`;
@@ -76,10 +125,11 @@ class PaymentService {
    * Initiate PhonePe payment
    * @param {String} paymentId - Payment ID
    * @param {String} returnUrl - Frontend return URL
+   * @param {String} userId - Authenticated user id; must own the payment's customer profile
    * @returns {Promise<Object>}
    */
-  static async initiatePhonePePayment(paymentId, returnUrl) {
-    const payment = await Payment.findById(paymentId).populate('customer', 'user');
+  static async initiatePhonePePayment(paymentId, returnUrl, userId) {
+    const payment = await Payment.findById(paymentId);
     if (!payment) throw new ApiError(404, 'Payment not found');
 
     if (payment.status !== 'pending') {
@@ -87,6 +137,19 @@ class PaymentService {
     }
 
     const customer = await Customer.findById(payment.customer).populate('user', 'phone');
+    if (!customer) throw new ApiError(404, 'Customer not found');
+
+    // The payment's customer profile must belong to the requesting user.
+    const customerUserId = customer.user?._id ?? customer.user;
+    const ownsPayment =
+      customerUserId?.equals?.(userId) || String(customerUserId ?? '') === String(userId ?? '');
+    if (!ownsPayment) {
+      throw new ApiError(403, 'You can only pay for your own payments');
+    }
+
+    // Only return URLs whose origin is on the ALLOWED_ORIGINS allowlist.
+    const validatedReturnUrl = validateReturnUrl(returnUrl);
+
     const phone = customer.user.phone.replace('+91', ''); // Remove country code
 
     // Prepare payload
@@ -95,7 +158,7 @@ class PaymentService {
       merchantTransactionId: payment.merchantTransactionId,
       merchantUserId: customer._id.toString(),
       amount: payment.amount * 100, // Convert to paise
-      redirectUrl: returnUrl,
+      redirectUrl: validatedReturnUrl,
       callbackUrl: `${process.env.BACKEND_URL}/api/v1/payments/phonepe/callback`,
       mobileNumber: phone,
       paymentInstrument: {
@@ -121,9 +184,15 @@ class PaymentService {
       );
 
       // Update payment with gateway response
-      payment.gatewayOrderId = response.data.data.merchantTransactionId;
-      payment.gatewayResponse = response.data;
-      await payment.save();
+      await Payment.findOneAndUpdate(
+        { _id: payment._id, status: 'pending' },
+        {
+          $set: {
+            gatewayOrderId: response.data.data.merchantTransactionId,
+            gatewayResponse: response.data,
+          }
+        }
+      );
 
       logger.info('PhonePe payment initiated:', { paymentId, merchantTransactionId: payment.merchantTransactionId });
 
@@ -132,10 +201,19 @@ class PaymentService {
         merchantTransactionId: payment.merchantTransactionId
       };
     } catch (error) {
+      // Do not clobber a payment that a concurrent callback already settled.
+      if (error instanceof ApiError) throw error;
+
       logger.error('PhonePe initiation failed:', error);
-      payment.status = 'failed';
-      payment.failureReason = error.response?.data?.message || error.message;
-      await payment.save();
+      await Payment.findOneAndUpdate(
+        { _id: payment._id, status: 'pending' },
+        {
+          $set: {
+            status: 'failed',
+            failureReason: error.response?.data?.message || error.message,
+          }
+        }
+      );
       throw new ApiError(500, 'Failed to initiate payment');
     }
   }
@@ -145,19 +223,55 @@ class PaymentService {
    * Must be called AFTER the triggering payment is already persisted with status='success'.
    * @param {ObjectId} bookingId
    * @param {Object} booking - Booking document (for freight amount)
+   * @param {import('mongoose').ClientSession} [session] - Transaction session
    * @returns {Promise<'paid'|'partial'|'unpaid'>}
    */
-  static async computePaymentStatus(bookingId, booking) {
+  static async computePaymentStatus(bookingId, booking, session = null) {
     const freight = booking.finalAmount || booking.expectedAmount || 0;
     if (freight === 0) return 'unpaid';
-    const agg = await Payment.aggregate([
+    let aggQuery = Payment.aggregate([
       { $match: { booking: bookingId, status: 'success' } },
       { $group: { _id: null, total: { $sum: '$amount' } } }
     ]);
+    if (session) aggQuery = aggQuery.session(session);
+    const agg = await aggQuery;
     const totalPaid = agg[0]?.total || 0;
     if (totalPaid >= freight) return 'paid';
     if (totalPaid > 0) return 'partial';
     return 'unpaid';
+  }
+
+  /**
+   * Apply booking + customer side effects for a payment that just transitioned to success.
+   * Single atomic updates; safe inside `session.withTransaction(...)`.
+   */
+  static async _applySuccessfulPaymentSideEffects(payment, session) {
+    // Add the payment reference once; replayed callbacks cannot duplicate it.
+    await Booking.findOneAndUpdate(
+      { _id: payment.booking },
+      { $addToSet: { payments: payment._id } },
+      { session }
+    );
+
+    const booking = await Booking.findById(payment.booking).session(session);
+    if (booking) {
+      // Compute correct status: 'partial' if balance remains, 'paid' if fully settled
+      const paymentStatus = await PaymentService.computePaymentStatus(booking._id, booking, session);
+      await Booking.findOneAndUpdate(
+        { _id: booking._id },
+        { $set: { paymentStatus } },
+        { session }
+      );
+      booking.paymentStatus = paymentStatus;
+    }
+
+    await Customer.findOneAndUpdate(
+      { _id: payment.customer },
+      { $inc: { outstandingAmount: -payment.amount } },
+      { session }
+    );
+
+    return booking;
   }
 
   /**
@@ -173,47 +287,76 @@ class PaymentService {
       throw new ApiError(400, 'Invalid checksum');
     }
 
-    const decodedResponse = JSON.parse(Buffer.from(response, 'base64').toString());
+    let decodedResponse;
+    try {
+      decodedResponse = JSON.parse(Buffer.from(response, 'base64').toString());
+    } catch {
+      throw new ApiError(400, 'Invalid callback payload');
+    }
+
     const { merchantTransactionId, transactionId, code } = decodedResponse;
+    if (!merchantTransactionId) throw new ApiError(400, 'Missing merchantTransactionId');
 
-    const payment = await Payment.findOne({ merchantTransactionId });
-    if (!payment) throw new ApiError(404, 'Payment not found');
+    const session = await mongoose.startSession();
+    let payment;
+    let paymentSuccess = false;
+    let bookingForNotify = null;
+    try {
+      await session.withTransaction(async () => {
+        if (code === 'PAYMENT_SUCCESS') {
+          // Atomic replay-safe status transition; only the first caller applies side effects.
+          payment = await Payment.findOneAndUpdate(
+            { merchantTransactionId, status: { $ne: 'success' } },
+            {
+              $set: {
+                status: 'success',
+                transactionId,
+                paidAt: new Date(),
+                gatewayResponse: decodedResponse,
+              }
+            },
+            { new: true, session }
+          );
 
-    payment.gatewayResponse = decodedResponse;
+          if (!payment) {
+            // Replayed / already-processed callback: return stored payment unchanged.
+            payment = await Payment.findOne({ merchantTransactionId }).session(session);
+            if (!payment) throw new ApiError(404, 'Payment not found');
+            return;
+          }
 
-    if (code === 'PAYMENT_SUCCESS') {
-      payment.status = 'success';
-      payment.transactionId = transactionId;
-      payment.paidAt = new Date();
+          paymentSuccess = true;
+          bookingForNotify = await PaymentService._applySuccessfulPaymentSideEffects(payment, session);
+          logger.info('Payment successful:', { paymentId: payment._id, transactionId });
+        } else {
+          payment = await Payment.findOneAndUpdate(
+            { merchantTransactionId, status: { $ne: 'success' } },
+            {
+              $set: {
+                status: 'failed',
+                failureReason: decodedResponse.message,
+                gatewayResponse: decodedResponse,
+              }
+            },
+            { new: true, session }
+          );
 
-      // Save payment first so the aggregate below finds it with status='success'
-      await payment.save();
+          if (!payment) {
+            payment = await Payment.findOne({ merchantTransactionId }).session(session);
+            if (!payment) throw new ApiError(404, 'Payment not found');
+            return;
+          }
 
-      // Update booking
-      const booking = await Booking.findById(payment.booking);
-      if (booking) {
-        booking.payments.push(payment._id);
-        // Compute correct status: 'partial' if balance remains, 'paid' if fully settled
-        booking.paymentStatus = await PaymentService.computePaymentStatus(booking._id, booking);
-        await booking.save();
+          logger.warn('Payment failed:', { paymentId: payment._id, reason: decodedResponse.message });
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
 
-        // Notify staff
-        await NotificationService.notifyPaymentSuccess(booking, payment);
-      }
-
-      // Update customer outstanding
-      const customer = await Customer.findById(payment.customer);
-      if (customer) {
-        customer.outstandingAmount -= payment.amount;
-        await customer.save();
-      }
-
-      logger.info('Payment successful:', { paymentId: payment._id, transactionId });
-    } else {
-      payment.status = 'failed';
-      payment.failureReason = decodedResponse.message;
-      await payment.save();
-      logger.warn('Payment failed:', { paymentId: payment._id, reason: decodedResponse.message });
+    if (paymentSuccess && bookingForNotify) {
+      // Notify staff (fire-and-forget; side effects already committed)
+      await NotificationService.notifyPaymentSuccess(bookingForNotify, payment);
     }
 
     return payment;
@@ -225,8 +368,11 @@ class PaymentService {
    * @returns {Promise<Payment>}
    */
   static async verifyPaymentStatus(merchantTransactionId) {
-    const payment = await Payment.findOne({ merchantTransactionId });
-    if (!payment) throw new ApiError(404, 'Payment not found');
+    const paymentSnapshot = await Payment.findOne({ merchantTransactionId });
+    if (!paymentSnapshot) throw new ApiError(404, 'Payment not found');
+
+    // Replayed verification on an already-successful payment returns stored state unchanged.
+    if (paymentSnapshot.status === 'success') return paymentSnapshot;
 
     const string = `/pg/v1/status/${PHONEPE_CONFIG.merchantId}/${merchantTransactionId}${PHONEPE_CONFIG.saltKey}`;
     const checksum = crypto.createHash('sha256').update(string).digest('hex') + `###${PHONEPE_CONFIG.saltIndex}`;
@@ -244,18 +390,57 @@ class PaymentService {
       );
 
       const { code, data } = response.data;
-      if (code === 'PAYMENT_SUCCESS') {
-        payment.status = 'success';
-        payment.transactionId = data.transactionId;
-        payment.paidAt = new Date();
-      } else {
-        payment.status = 'failed';
-        payment.failureReason = response.data.message;
+
+      const session = await mongoose.startSession();
+      let payment;
+      try {
+        await session.withTransaction(async () => {
+          if (code === 'PAYMENT_SUCCESS') {
+            payment = await Payment.findOneAndUpdate(
+              { merchantTransactionId, status: { $ne: 'success' } },
+              {
+                $set: {
+                  status: 'success',
+                  transactionId: data.transactionId,
+                  paidAt: new Date(),
+                }
+              },
+              { new: true, session }
+            );
+
+            if (!payment) {
+              payment = await Payment.findOne({ merchantTransactionId }).session(session);
+              if (!payment) throw new ApiError(404, 'Payment not found');
+              return;
+            }
+
+            await PaymentService._applySuccessfulPaymentSideEffects(payment, session);
+          } else {
+            payment = await Payment.findOneAndUpdate(
+              { merchantTransactionId, status: { $ne: 'success' } },
+              {
+                $set: {
+                  status: 'failed',
+                  failureReason: response.data.message,
+                }
+              },
+              { new: true, session }
+            );
+
+            if (!payment) {
+              payment = await Payment.findOne({ merchantTransactionId }).session(session);
+              if (!payment) throw new ApiError(404, 'Payment not found');
+              return;
+            }
+          }
+        });
+      } finally {
+        await session.endSession();
       }
 
-      await payment.save();
       return payment;
     } catch (error) {
+      if (error instanceof ApiError) throw error;
       logger.error('Payment verification failed:', error);
       throw new ApiError(500, 'Failed to verify payment status');
     }
@@ -285,33 +470,55 @@ class PaymentService {
     const effectiveTransactionDate = transactionDate || chequeDate || new Date().toISOString();
     const effectiveRemarks = remarks || notes || [bankName, chequeNumber].filter(Boolean).join(' ').trim();
 
-    const booking = await Booking.findById(bookingId);
-    if (!booking) throw new ApiError(404, 'Booking not found');
+    const session = await mongoose.startSession();
+    let payment;
+    try {
+      await session.withTransaction(async () => {
+        const booking = await Booking.findById(bookingId).session(session);
+        if (!booking) throw new ApiError(404, 'Booking not found');
 
-    const payment = await Payment.create({
-      booking: bookingId,
-      customer: customerId,
-      amount,
-      paymentMethod,
-      gateway: 'manual',
-      referenceNumber,
-      transactionDate: new Date(effectiveTransactionDate),
-      remarks: effectiveRemarks,
-      status: 'success',
-      paidAt: new Date(),
-      recordedBy
-    });
+        // The payment must be recorded against this booking's own customer.
+        if (!booking.customer.equals(customerId)) {
+          throw new ApiError(403, 'Customer does not match booking');
+        }
 
-    // Update booking — compute correct status in case this is a partial payment
-    booking.payments.push(payment._id);
-    booking.paymentStatus = await PaymentService.computePaymentStatus(booking._id, booking);
-    await booking.save();
+        [payment] = await Payment.create([{
+          booking: bookingId,
+          customer: customerId,
+          amount,
+          paymentMethod,
+          gateway: 'manual',
+          referenceNumber,
+          transactionDate: new Date(effectiveTransactionDate),
+          remarks: effectiveRemarks,
+          status: 'success',
+          paidAt: new Date(),
+          recordedBy
+        }], { session });
 
-    // Update customer outstanding
-    const customer = await Customer.findById(customerId);
-    if (customer) {
-      customer.outstandingAmount -= amount;
-      await customer.save();
+        // Update booking — compute correct status in case this is a partial payment
+        await Booking.findOneAndUpdate(
+          { _id: booking._id },
+          { $addToSet: { payments: payment._id } },
+          { session }
+        );
+
+        const paymentStatus = await PaymentService.computePaymentStatus(booking._id, booking, session);
+        await Booking.findOneAndUpdate(
+          { _id: booking._id },
+          { $set: { paymentStatus } },
+          { session }
+        );
+
+        // Update customer outstanding atomically
+        await Customer.findOneAndUpdate(
+          { _id: customerId, isDeleted: false },
+          { $inc: { outstandingAmount: -amount } },
+          { session }
+        );
+      });
+    } finally {
+      await session.endSession();
     }
 
     logger.info('Manual payment recorded:', { paymentId: payment._id, method: paymentMethod });
@@ -327,75 +534,151 @@ class PaymentService {
    * @returns {Promise<Payment>}
    */
   static async initiateRefund(paymentId, refundAmount, reason, initiatedBy) {
-    const payment = await Payment.findById(paymentId);
-    if (!payment) throw new ApiError(404, 'Payment not found');
+    const session = await mongoose.startSession();
+    let paymentResult;
+    try {
+      await session.withTransaction(async () => {
+        const payment = await Payment.findById(paymentId).session(session);
+        if (!payment) throw new ApiError(404, 'Payment not found');
 
-    if (payment.status !== 'success') {
-      throw new ApiError(400, 'Only successful payments can be refunded');
-    }
+        if (payment.status !== 'success') {
+          throw new ApiError(400, 'Only successful payments can be refunded');
+        }
 
-    const effectiveRefundAmount = refundAmount ?? payment.amount;
+        const effectiveRefundAmount = refundAmount ?? payment.amount;
 
-    if (effectiveRefundAmount > payment.amount) {
-      throw new ApiError(400, 'Refund amount cannot exceed payment amount');
-    }
+        if (typeof effectiveRefundAmount !== 'number' || !Number.isFinite(effectiveRefundAmount) || effectiveRefundAmount <= 0) {
+          throw new ApiError(400, 'Refund amount must be positive');
+        }
 
-    // For PhonePe payments
-    if (payment.gateway === 'phonepe') {
-      const merchantTransactionId = `REFUND${Date.now()}${Math.random().toString(36).substring(7)}`;
-      
-      const payload = {
-        merchantId: PHONEPE_CONFIG.merchantId,
-        merchantTransactionId,
-        originalTransactionId: payment.transactionId,
-        amount: effectiveRefundAmount * 100,
-        callbackUrl: `${process.env.BACKEND_URL}/api/v1/payments/phonepe/refund-callback`
-      };
+        const alreadyRefunded = sumNonFailedRefunds(payment.refunds);
+        if (alreadyRefunded + effectiveRefundAmount > payment.amount) {
+          throw new ApiError(400, 'Refund amount cannot exceed payment amount');
+        }
 
-      const base64Payload = Buffer.from(JSON.stringify(payload)).toString('base64');
-      const checksum = this.generateChecksum(base64Payload);
-
-      try {
-        const response = await axios.post(
-          `${PHONEPE_CONFIG.apiUrl}/pg/v1/refund`,
-          { request: base64Payload },
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              'X-VERIFY': checksum
+        // Non-failed refunds counted against the cap (pending + success, not failed).
+        const nonFailedRefunds = {
+          $filter: {
+            input: { $ifNull: ['$refunds', []] },
+            as: 'refund',
+            cond: { $ne: ['$$refund.status', 'failed'] }
+          }
+        };
+        const refundedSoFar = {
+          $sum: {
+            $map: {
+              input: nonFailedRefunds,
+              as: 'refund',
+              in: { $ifNull: ['$$refund.amount', 0] }
             }
           }
-        );
+        };
+        const capCondition = {
+          $lte: [
+            { $add: [refundedSoFar, effectiveRefundAmount] },
+            '$amount'
+          ]
+        };
 
-        payment.refunds.push({
+        const refundEntry = {
           amount: effectiveRefundAmount,
           reason,
-          status: 'pending',
+          status: payment.gateway === 'phonepe' ? 'pending' : 'success',
           initiatedBy,
           initiatedAt: new Date(),
-          merchantTransactionId
-        });
+        };
 
-        await payment.save();
-        logger.info('Refund initiated:', { paymentId, refundAmount, merchantTransactionId });
-      } catch (error) {
-        logger.error('Refund initiation failed:', error);
-        throw new ApiError(500, 'Failed to initiate refund');
-      }
-    } else {
-      // Manual refund
-      payment.refunds.push({
-        amount: effectiveRefundAmount,
-        reason,
-        status: 'success',
-        initiatedBy,
-        initiatedAt: new Date(),
-        processedAt: new Date()
+        // For PhonePe payments, carry a refund transaction id through to the gateway.
+        let phonepeMerchantTransactionId = null;
+        if (payment.gateway === 'phonepe') {
+          phonepeMerchantTransactionId = `REFUND${Date.now()}${Math.random().toString(36).substring(7)}`;
+          refundEntry.merchantTransactionId = phonepeMerchantTransactionId;
+        } else {
+          // Manual refunds settle immediately.
+          refundEntry.processedAt = new Date();
+        }
+
+        // Atomically reserve refundable capacity: alreadyRefunded + amount <= payment.amount.
+        const pushedPayment = await Payment.findOneAndUpdate(
+          {
+            _id: payment._id,
+            status: 'success',
+            $expr: capCondition
+          },
+          { $push: { refunds: refundEntry } },
+          { new: true, session }
+        );
+
+        if (!pushedPayment) {
+          throw new ApiError(400, 'Refund amount cannot exceed payment amount');
+        }
+
+        if (payment.gateway === 'phonepe') {
+          const payload = {
+            merchantId: PHONEPE_CONFIG.merchantId,
+            merchantTransactionId: phonepeMerchantTransactionId,
+            originalTransactionId: payment.transactionId,
+            amount: effectiveRefundAmount * 100,
+            callbackUrl: `${process.env.BACKEND_URL}/api/v1/payments/phonepe/refund-callback`
+          };
+
+          const base64Payload = Buffer.from(JSON.stringify(payload)).toString('base64');
+          const checksum = this.generateChecksum(base64Payload);
+
+          try {
+            await axios.post(
+              `${PHONEPE_CONFIG.apiUrl}/pg/v1/refund`,
+              { request: base64Payload },
+              {
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-VERIFY': checksum
+                }
+              }
+            );
+          } catch (error) {
+            logger.error('Refund initiation failed:', error);
+            throw new ApiError(500, 'Failed to initiate refund');
+          }
+        }
+
+        const totalRefunded = sumNonFailedRefunds(pushedPayment.refunds);
+        const fullyRefunded = totalRefunded >= pushedPayment.amount;
+        const paymentStatus = fullyRefunded ? 'refunded' : 'success';
+        const booking = await Booking.findById(payment.booking).session(session);
+        const bookingPaymentStatus = fullyRefunded
+          ? 'refunded'
+          : (booking?.paymentStatus === 'partial' ? 'partial' : (booking?.paymentStatus || 'paid'));
+
+        paymentResult = await Payment.findOneAndUpdate(
+          { _id: payment._id, status: 'success' },
+          { $set: { status: paymentStatus } },
+          { new: true, session }
+        );
+
+        await Booking.findOneAndUpdate(
+          { _id: payment.booking },
+          { $set: { paymentStatus: bookingPaymentStatus } },
+          { session }
+        );
+
+        await Customer.findOneAndUpdate(
+          { _id: payment.customer },
+          { $inc: { outstandingAmount: effectiveRefundAmount } },
+          { session }
+        );
+
+        if (payment.gateway === 'phonepe') {
+          logger.info('Refund initiated:', { paymentId, refundAmount: effectiveRefundAmount, merchantTransactionId: phonepeMerchantTransactionId });
+        } else {
+          logger.info('Refund initiated:', { paymentId, refundAmount: effectiveRefundAmount });
+        }
       });
-      await payment.save();
+    } finally {
+      await session.endSession();
     }
 
-    return payment;
+    return paymentResult;
   }
 
   /**

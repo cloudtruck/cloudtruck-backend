@@ -314,6 +314,7 @@ const baseRoleTemplates = [
       'master-data.manage',
       'reports.read', 'reports.export',
       'dashboard.view',
+      'audit.read',
       'document.read', 'document.create', 'document.delete',
       'notification.read', 'notification.send',
       // Supplier

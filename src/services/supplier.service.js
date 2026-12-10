@@ -7,6 +7,7 @@ import Booking from '../models/booking.model.js';
 import AuditLog from '../models/auditLog.model.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
+import { regexContains } from '../utils/escapeRegex.js';
 import cloudinary from '../config/cloudinary.js';
 
 class SupplierService {
@@ -167,11 +168,11 @@ class SupplierService {
 
     if (supplierType)       query.supplierType = supplierType;
     if (verificationStatus) query.verificationStatus = verificationStatus;
-    if (city)               query.city = new RegExp(city, 'i');
+    if (city)               query.city = regexContains(city);
     if (isBlacklisted !== undefined) query.isBlacklisted = isBlacklisted === 'true' || isBlacklisted === true;
 
     if (search) {
-      const regex = new RegExp(search, 'i');
+      const regex = regexContains(search);
       query.$or = [
         { displayName: regex },
         { companyName: regex },

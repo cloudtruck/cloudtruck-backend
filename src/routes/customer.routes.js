@@ -54,7 +54,7 @@ router.get('/:id/comments', verifyJWT, checkRole('staff', 'internal', 'super-adm
 
 router.get('/:id', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), customerController.getCustomerById);
 router.get('/:id/dashboard', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), customerController.getDashboardStats);
-router.get('/:id/bookings', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(getBookingHistoryQuerySchema), customerController.getBookingHistory);
+router.get('/:id/bookings', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), validate(getBookingHistoryQuerySchema), customerController.getBookingHistory);
 
 // Staff/Admin routes - update
 router.patch('/:id', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'update'), validate(updateCustomerSchema), customerController.updateCustomer);

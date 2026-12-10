@@ -85,7 +85,8 @@ export const getAllSuppliers = asyncHandler(async (req, res) => {
 });
 
 export const getSupplierById = asyncHandler(async (req, res) => {
-  const supplier = await SupplierService.getSupplierById(req.params.id);
+  const supplierId = await assertSupplierScope(req, req.params.id);
+  const supplier = await SupplierService.getSupplierById(supplierId);
   res.json(new ApiResponse(200, mapSupplier(supplier)));
 });
 
@@ -153,11 +154,29 @@ export const removeVehicleFromFleet = asyncHandler(async (req, res) => {
   res.json(new ApiResponse(200, null, 'Vehicle removed from fleet'));
 });
 
+/**
+ * Tenant guard: a supplier user may only address its own Supplier record.
+ * Staff/internal/super-admin callers pass through unchanged.
+ *
+ * @param {import('express').Request} req
+ * @param {string} supplierId - Supplier id taken from the route/query
+ * @returns {Promise<string|import('mongoose').Types.ObjectId>} the checked supplier id
+ */
+const assertSupplierScope = async (req, supplierId) => {
+  if (req.user.role !== 'supplier') return supplierId;
+  const ownSupplier = await Supplier.findOne({ user: req.user._id, isDeleted: false }).select('_id');
+  if (!ownSupplier) throw new ApiError(404, 'Supplier profile not found');
+  if (String(ownSupplier._id) !== String(supplierId)) {
+    throw new ApiError(403, 'Access denied - You can only access your own supplier account');
+  }
+  return ownSupplier._id;
+};
+
 const resolveSupplierId = async (req) => {
-  if (req.params.id) return req.params.id;
+  if (req.params.id) return assertSupplierScope(req, req.params.id);
   if (req.supplier?._id) return req.supplier._id;
   if (req.user?._id) {
-    const supplier = await Supplier.findOne({ user: req.user._id, isDeleted: false });
+    const supplier = await Supplier.findOne({ user: req.user._id, isDeleted: false }).select('_id');
     return supplier?._id || null;
   }
   return null;
@@ -183,6 +202,7 @@ export const getFleetVehicles = asyncHandler(async (req, res) => {
 
 export const getSupplierBookings = asyncHandler(async (req, res) => {
   const supplierId = await resolveSupplierId(req);
+  if (!supplierId) throw new ApiError(404, 'Supplier profile not found');
   const result = await SupplierService.getSupplierBookings(supplierId, req.query, req.query);
   res.json(new ApiResponse(200, {
     items: result.data,
@@ -257,7 +277,8 @@ export const uploadSupplierDocument = asyncHandler(async (req, res) => {
 // ── Bank Account CRUD ─────────────────────────────────────────────────────────
 
 export const getAvailableDrivers = asyncHandler(async (req, res) => {
-  const drivers = await SupplierService.getAvailableDrivers(req.params.id);
+  const supplierId = await assertSupplierScope(req, req.params.id);
+  const drivers = await SupplierService.getAvailableDrivers(supplierId);
   res.json(new ApiResponse(200, drivers, 'Available drivers fetched'));
 });
 

@@ -1,7 +1,6 @@
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import Staff from '../models/staff.model.js';
-import Permission from '../models/permission.model.js';
+import { findActiveStaff } from '../utils/staffPermissions.js';
 
 /**
  * Field-level permission middleware
@@ -42,13 +41,13 @@ export const requireFieldPermission = (permissionKey) => {
     // For staff and internal users (same permission-based path), check field permissions
     if (user.role === 'staff' || user.role === 'internal') {
       try {
-        // Find staff record with permissions
-        const staff = await Staff.findOne({ user: user._id })
+        // Only an active, non-deleted Staff profile carries permissions
+        const staff = await findActiveStaff(user._id)
           .populate('permissions', 'key resource action')
           .lean();
 
         if (!staff) {
-          throw new ApiError(403, "Staff record not found");
+          throw new ApiError(403, "Staff record not found or inactive");
         }
 
         // Check if user has the required field permission
@@ -123,12 +122,12 @@ export const requireAnyFieldPermission = (permissionKeys) => {
     // Staff and internal users are checked against their granted permissions
     if (user.role === 'staff' || user.role === 'internal') {
       try {
-        const staff = await Staff.findOne({ user: user._id })
+        const staff = await findActiveStaff(user._id)
           .populate('permissions', 'key resource action')
           .lean();
 
         if (!staff) {
-          throw new ApiError(403, "Staff record not found");
+          throw new ApiError(403, "Staff record not found or inactive");
         }
 
         // Check if user has any of the required field permissions

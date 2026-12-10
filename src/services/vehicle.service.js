@@ -4,6 +4,8 @@ import Supplier from '../models/supplier.model.js';
 import Booking from '../models/booking.model.js';
 import AuditLog from '../models/auditLog.model.js';
 import ApiError from '../utils/ApiError.js';
+import { regexContains } from '../utils/escapeRegex.js';
+import NotificationService from './notification.service.js';
 
 /**
  * Vehicle Service
@@ -397,9 +399,10 @@ class VehicleService {
 
     // Search by vehicle number or registration state
     if (search) {
+      const searchRegex = regexContains(search);
       query.$or = [
-        { vehicleNumber: new RegExp(search, 'i') },
-        { registrationState: new RegExp(search, 'i') }
+        { vehicleNumber: searchRegex },
+        { registrationState: searchRegex }
       ];
     }
 

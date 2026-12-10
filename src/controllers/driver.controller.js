@@ -5,10 +5,32 @@ import { mapBooking } from './booking.controller.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
+
+const maskLast4 = (value) => (value ? `****${String(value).slice(-4)}` : null);
+
+/**
+ * Fields needed to decide whether Aadhaar/PAN may be returned unmasked:
+ * the driver themself, a driver.manage holder, or a super-admin.
+ */
+const buildMapDriverContext = async (req) => {
+  const role = req.user.role;
+  const canManage =
+    role === 'super-admin' ||
+    ((role === 'staff' || role === 'internal') &&
+      (await staffHasPermission(req.user._id, 'driver', 'manage')));
+  return { viewerId: String(req.user._id), viewerRole: role, canManage };
+};
 
 // Helper: normalize driver document to frontend shape
-const mapDriver = (drv) => {
+const mapDriver = (drv, context = {}) => {
   const d = drv.toObject ? drv.toObject() : drv;
+  const driverUserId = d.user?._id || d.user;
+  const isSelf =
+    context.viewerRole === 'driver' &&
+    driverUserId &&
+    String(driverUserId) === context.viewerId;
+  const revealSensitive = context.canManage === true || isSelf;
   return {
     _id: d._id,
     user: d.user ? (d.user._id ? { _id: d.user._id } : { _id: d.user }) : undefined,
@@ -23,13 +45,15 @@ const mapDriver = (drv) => {
     licenseNumber: d.licenseNumber,
     licenseExpiry: d.licenseExpiry,
     licensePhoto: d.licenseImage || null,
-    aadhaarNumber: d.aadhaar?.number,
+    aadhaarNumber: revealSensitive ? (d.aadhaar?.number ?? null) : maskLast4(d.aadhaar?.number),
     aadhaarPhoto: d.documents?.aadhaarDocument?.url || null,
-    panNumber: d.pan?.number,
+    panNumber: revealSensitive ? (d.pan?.number ?? null) : maskLast4(d.pan?.number),
     panPhoto: d.documents?.panDocument?.url || null,
     chequePhoto: d.documents?.chequeImage?.url || null,
     tdsDocument: d.documents?.tdsDocument?.url || null,
-    bankDetails: d.bankDetails || null,
+    bankDetails: d.bankDetails
+      ? { ...d.bankDetails, accountNumber: maskLast4(d.bankDetails.accountNumber) }
+      : null,
     bankAccounts: (d.bankAccounts || []).map((a) => ({
       _id:               a._id,
       accountNumber:     a.accountNumber ? `****${String(a.accountNumber).slice(-4)}` : null,
@@ -61,6 +85,26 @@ const mapDriver = (drv) => {
 };
 
 /**
+ * A driver may only address their own Driver record (accepts driver id or user id,
+ * matching DriverService lookups). Staff/internal/super-admin are gated by
+ * requirePermission on the route instead.
+ */
+const assertDriverSelfAccess = async (req, driverId) => {
+  if (req.user.role !== 'driver') return;
+
+  const driver = await Driver.findOne({ user: req.user._id, isDeleted: false }).select('_id');
+  if (!driver) throw new ApiError(403, 'Driver profile not found');
+
+  const isSelf =
+    String(driver._id) === String(driverId) ||
+    String(req.user._id) === String(driverId);
+
+  if (!isSelf) {
+    throw new ApiError(403, 'Access denied - You can only access your own driver profile');
+  }
+};
+
+/**
  * Create Driver Profile
  * POST /api/v1/drivers
  */
@@ -82,10 +126,12 @@ export const createDriver = asyncHandler(async (req, res) => {
 export const getDriverById = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
+  await assertDriverSelfAccess(req, id);
+
   const driver = await DriverService.getDriverById(id);
 
   return res.status(200).json(
-    new ApiResponse(200, mapDriver(driver), 'Driver fetched successfully')
+    new ApiResponse(200, mapDriver(driver, await buildMapDriverContext(req)), 'Driver fetched successfully')
   );
 });
 
@@ -95,7 +141,7 @@ export const getDriverByUser = asyncHandler(async (req, res) => {
   const driver = await DriverService.getDriverByUserId(userId);
 
   return res.status(200).json(
-    new ApiResponse(200, mapDriver(driver), 'Driver fetched by user successfully')
+    new ApiResponse(200, mapDriver(driver, await buildMapDriverContext(req)), 'Driver fetched by user successfully')
   );
 });
 
@@ -124,8 +170,9 @@ export const getAvailableDrivers = asyncHandler(async (req, res) => {
   // Handle both paginated and non-paginated results from service
   const docs = result.docs || result.results || result.data || (Array.isArray(result) ? result : []);
   
+  const context = await buildMapDriverContext(req);
   return res.status(200).json(
-    new ApiResponse(200, docs.map(mapDriver), 'Available drivers fetched successfully')
+    new ApiResponse(200, docs.map((d) => mapDriver(d, context)), 'Available drivers fetched successfully')
   );
 });
 
@@ -255,6 +302,8 @@ export const updateLocation = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { latitude, longitude } = req.body;
 
+  await assertDriverSelfAccess(req, id);
+
   await DriverService.updateLocation(id, latitude, longitude);
 
   return res.status(200).json(
@@ -284,6 +333,8 @@ export const updateMyLocation = asyncHandler(async (req, res) => {
 export const updateAvailability = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { isAvailable } = req.body;
+
+  await assertDriverSelfAccess(req, id);
 
   const driver = await DriverService.updateAvailability(id, isAvailable);
 
@@ -391,6 +442,8 @@ export const getPerformanceReport = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { startDate, endDate } = req.query;
 
+  await assertDriverSelfAccess(req, id);
+
   const dateRange = { startDate, endDate };
 
   const report = await DriverService.getPerformanceReport(id, dateRange);
@@ -424,6 +477,8 @@ export const getMyPerformance = asyncHandler(async (req, res) => {
 export const getTripHistory = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { page, limit, sort, status, startDate, endDate, search, truckType, customerName } = req.query;
+
+  await assertDriverSelfAccess(req, id);
 
   const filters = { status, startDate, endDate, search, truckType, customerName };
   const pagination = { page, limit, sort };

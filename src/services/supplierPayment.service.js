@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import SupplierPayment from '../models/supplierPayment.model.js';
 import Supplier from '../models/supplier.model.js';
 import Booking from '../models/booking.model.js';
@@ -55,16 +56,19 @@ class SupplierPaymentService {
    * pending → approved
    */
   static async approvePayment(paymentId, approvedBy) {
-    const payment = await SupplierPayment.findById(paymentId);
-    if (!payment) throw new ApiError(404, 'Payment not found');
-    if (payment.status !== 'pending') {
-      throw new ApiError(400, `Cannot approve payment in '${payment.status}' status`);
-    }
+    // Atomic conditional transition: two concurrent approvers cannot both win,
+    // and a payment already moved on cannot be re-approved.
+    const payment = await SupplierPayment.findOneAndUpdate(
+      { _id: paymentId, status: 'pending', isDeleted: false },
+      { $set: { status: 'approved', approvedBy, approvedAt: new Date() } },
+      { new: true }
+    );
 
-    payment.status = 'approved';
-    payment.approvedBy = approvedBy;
-    payment.approvedAt = new Date();
-    await payment.save();
+    if (!payment) {
+      const existing = await SupplierPayment.findById(paymentId);
+      if (!existing || existing.isDeleted) throw new ApiError(404, 'Payment not found');
+      throw new ApiError(400, `Cannot approve payment in '${existing.status}' status`);
+    }
 
     return payment;
   }
@@ -74,18 +78,25 @@ class SupplierPaymentService {
    * approved → paid  (adds UTR / reference number)
    */
   static async markPaid(paymentId, paidBy, { referenceNumber, transactionDate } = {}) {
-    const payment = await SupplierPayment.findById(paymentId);
-    if (!payment) throw new ApiError(404, 'Payment not found');
-    if (payment.status !== 'approved') {
-      throw new ApiError(400, `Cannot mark as paid — payment is in '${payment.status}' status. Must be approved first.`);
-    }
+    const $set = { status: 'paid', paidBy, paidAt: new Date() };
+    if (referenceNumber) $set.referenceNumber = referenceNumber;
+    if (transactionDate) $set.transactionDate = new Date(transactionDate);
 
-    payment.status = 'paid';
-    payment.paidBy = paidBy;
-    payment.paidAt = new Date();
-    if (referenceNumber)  payment.referenceNumber = referenceNumber;
-    if (transactionDate)  payment.transactionDate = new Date(transactionDate);
-    await payment.save();
+    // Atomic: only an approved payment can be marked paid, exactly once.
+    const payment = await SupplierPayment.findOneAndUpdate(
+      { _id: paymentId, status: 'approved', isDeleted: false },
+      { $set },
+      { new: true }
+    );
+
+    if (!payment) {
+      const existing = await SupplierPayment.findById(paymentId);
+      if (!existing || existing.isDeleted) throw new ApiError(404, 'Payment not found');
+      throw new ApiError(
+        400,
+        `Cannot mark as paid — payment is in '${existing.status}' status. Must be approved first.`
+      );
+    }
 
     return payment;
   }
@@ -94,15 +105,20 @@ class SupplierPaymentService {
    * Reject a pending or approved payment.
    */
   static async rejectPayment(paymentId, reason, userId) {
-    const payment = await SupplierPayment.findById(paymentId);
-    if (!payment) throw new ApiError(404, 'Payment not found');
-    if (!['pending', 'approved'].includes(payment.status)) {
-      throw new ApiError(400, `Cannot reject payment in '${payment.status}' status`);
-    }
+    // Atomic: reject only from a reversible state, exactly once.
+    const $set = { status: 'failed', rejectionReason: reason };
 
-    payment.status = 'failed';
-    payment.rejectionReason = reason;
-    await payment.save();
+    const payment = await SupplierPayment.findOneAndUpdate(
+      { _id: paymentId, status: { $in: ['pending', 'approved'] }, isDeleted: false },
+      { $set },
+      { new: true }
+    );
+
+    if (!payment) {
+      const existing = await SupplierPayment.findById(paymentId);
+      if (!existing || existing.isDeleted) throw new ApiError(404, 'Payment not found');
+      throw new ApiError(400, `Cannot reject payment in '${existing.status}' status`);
+    }
 
     return payment;
   }
@@ -159,8 +175,11 @@ class SupplierPaymentService {
   static async getSupplierLedger(supplierId, pagination = {}) {
     const { page = 1, limit = 20 } = pagination;
 
+    // Cast so the $match below matches the ObjectId values stored in MongoDB.
+    const supplierIdObject = new mongoose.Types.ObjectId(supplierId);
+
     const result = await SupplierPayment.paginate(
-      { supplier: supplierId, isDeleted: false },
+      { supplier: supplierIdObject, isDeleted: false },
       {
         page: parseInt(page),
         limit: parseInt(limit),
@@ -171,7 +190,7 @@ class SupplierPaymentService {
 
     // Running totals across all pages (aggregate separately)
     const totals = await SupplierPayment.aggregate([
-      { $match: { supplier: result.items?.[0]?.supplier || supplierId } },
+      { $match: { supplier: supplierIdObject, isDeleted: false } },
       {
         $group: {
           _id: '$status',

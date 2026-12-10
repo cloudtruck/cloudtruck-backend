@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { paginationPlugin } from '../utils/plugins/pagination.plugin.js';
+import { regexContains } from '../utils/escapeRegex.js';
 
 const driverSchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -219,12 +220,13 @@ driverSchema.statics.findNearby = function (longitude, latitude, maxDistanceInKm
 
 // Search drivers
 driverSchema.statics.search = function (searchTerm) {
+  const pattern = regexContains(searchTerm);
   return this.find({
     isDeleted: false,
     $or: [
-      { name: { $regex: searchTerm, $options: 'i' } },
-      { licenseNumber: { $regex: searchTerm, $options: 'i' } },
-      { 'emergencyContact.phone': { $regex: searchTerm, $options: 'i' } }
+      { name: pattern },
+      { licenseNumber: pattern },
+      { 'emergencyContact.phone': pattern }
     ]
   });
 };

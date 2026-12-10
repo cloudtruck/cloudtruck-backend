@@ -299,3 +299,54 @@ export const getTripHistoryQuerySchema = z.object({
 export const getMyTripHistoryQuerySchema = z.object({
   query: tripHistoryQueryFields
 });
+
+const driverObjectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ID');
+
+export const getAvailableDriversQuerySchema = z.object({
+  query: z.object({
+    truckType: z.string().optional(),
+    city: z.string().optional(),
+    page: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional()
+  }).passthrough()
+});
+
+export const driverBankAccountIdParamSchema = z.object({
+  params: z.object({
+    id: driverObjectId,
+    accountId: driverObjectId
+  })
+});
+
+export const addDriverBankAccountSchema = z.object({
+  params: z.object({
+    id: driverObjectId
+  }),
+  body: z.object({
+    accountNumber: z.string().trim().min(1, 'Account number is required'),
+    ifscCode: z.string().trim().min(1, 'IFSC code is required'),
+    accountHolderName: z.string().trim().min(1, 'Account holder name is required'),
+    bankName: z.string().trim().min(1, 'Bank name is required'),
+    branchName: z.string().trim().optional(),
+    accountType: z.enum(['savings', 'current', 'od']).optional(),
+    upiId: z.string().trim().optional(),
+    isPrimary: z.boolean().optional()
+  }).passthrough()
+});
+
+export const updateDriverBankAccountSchema = z.object({
+  params: z.object({
+    id: driverObjectId,
+    accountId: driverObjectId
+  }),
+  body: z.object({
+    accountNumber: z.string().trim().min(1).optional(),
+    ifscCode: z.string().trim().min(1).optional(),
+    accountHolderName: z.string().trim().min(1).optional(),
+    bankName: z.string().trim().min(1).optional(),
+    branchName: z.string().trim().optional(),
+    accountType: z.enum(['savings', 'current', 'od']).optional(),
+    upiId: z.string().trim().optional(),
+    isPrimary: z.boolean().optional()
+  }).passthrough()
+});

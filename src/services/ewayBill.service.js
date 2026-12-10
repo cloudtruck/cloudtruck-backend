@@ -6,6 +6,7 @@ import Staff from '../models/staff.model.js';
 import AuditService from './audit.service.js';
 import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
+import { regexContains } from '../utils/escapeRegex.js';
 
 /**
  * E-way Bill Service
@@ -199,11 +200,12 @@ class EwayBillService {
 
     // Search by E-way bill number or document number
     if (search) {
+      const pattern = regexContains(search);
       query.$or = [
-        { ewayBillNumber: new RegExp(search, 'i') },
-        { documentNumber: new RegExp(search, 'i') },
-        { fromGstin: new RegExp(search, 'i') },
-        { toGstin: new RegExp(search, 'i') }
+        { ewayBillNumber: pattern },
+        { documentNumber: pattern },
+        { fromGstin: pattern },
+        { toGstin: pattern }
       ];
     }
 

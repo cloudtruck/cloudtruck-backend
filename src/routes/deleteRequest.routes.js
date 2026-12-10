@@ -3,6 +3,12 @@ import mongoose from 'mongoose';
 import { verifyJWT } from '../middlewares/auth.middleware.js';
 import { isInternalOrAbove, isStaffOrAbove } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
+import { validate } from '../middlewares/validation.middleware.js';
+import {
+  listDeleteRequestsQuerySchema,
+  approveDeleteRequestSchema,
+  rejectDeleteRequestSchema
+} from '../validators/deleteRequest.validator.js';
 import ApiError from '../utils/ApiError.js';
 import DeleteRequest from '../models/deleteRequest.model.js';
 import {
@@ -45,15 +51,15 @@ const requireDeletePermissionForRequest = async (req, res, next) => {
 router.use(verifyJWT);
 
 // Staff: view own requests
-router.get('/mine', isStaffOrAbove, listMyDeleteRequests);
+router.get('/mine', isStaffOrAbove, validate(listDeleteRequestsQuerySchema), listMyDeleteRequests);
 
 // Internal + super-admin: view all pending requests
-router.get('/', isInternalOrAbove, listDeleteRequests);
+router.get('/', isInternalOrAbove, validate(listDeleteRequestsQuerySchema), listDeleteRequests);
 
 // Internal + super-admin: approve or reject. Approval additionally requires
 // the delete permission on the requested resource (enforced in the controller
 // as well, including the self-approval ban).
-router.post('/:id/approve', isInternalOrAbove, requireDeletePermissionForRequest, approveDeleteRequest);
-router.post('/:id/reject', isInternalOrAbove, rejectDeleteRequest);
+router.post('/:id/approve', isInternalOrAbove, validate(approveDeleteRequestSchema), requireDeletePermissionForRequest, approveDeleteRequest);
+router.post('/:id/reject', isInternalOrAbove, validate(rejectDeleteRequestSchema), rejectDeleteRequest);
 
 export default router;

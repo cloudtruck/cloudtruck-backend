@@ -61,10 +61,11 @@ class PaymentService {
   /**
    * Generate PhonePe checksum
    * @param {String} payload - Base64 encoded payload
+   * @param {String} [endpoint='/pg/v1/pay'] - PhonePe API endpoint path
    * @returns {String}
    */
-  static generateChecksum(payload) {
-    const string = payload + '/pg/v1/pay' + PHONEPE_CONFIG.saltKey;
+  static generateChecksum(payload, endpoint = '/pg/v1/pay') {
+    const string = payload + endpoint + PHONEPE_CONFIG.saltKey;
     const sha256 = crypto.createHash('sha256').update(string).digest('hex');
     return `${sha256}###${PHONEPE_CONFIG.saltIndex}`;
   }
@@ -367,9 +368,17 @@ class PaymentService {
    * @param {String} merchantTransactionId - Merchant transaction ID
    * @returns {Promise<Payment>}
    */
-  static async verifyPaymentStatus(merchantTransactionId) {
+  static async verifyPaymentStatus(merchantTransactionId, requester = null) {
     const paymentSnapshot = await Payment.findOne({ merchantTransactionId });
     if (!paymentSnapshot) throw new ApiError(404, 'Payment not found');
+
+    if (requester) {
+      await PaymentService.assertCanAccessPayment(
+        paymentSnapshot,
+        requester,
+        'You can only verify your own payments'
+      );
+    }
 
     // Replayed verification on an already-successful payment returns stored state unchanged.
     if (paymentSnapshot.status === 'success') return paymentSnapshot;
@@ -623,7 +632,7 @@ class PaymentService {
           };
 
           const base64Payload = Buffer.from(JSON.stringify(payload)).toString('base64');
-          const checksum = this.generateChecksum(base64Payload);
+          const checksum = this.generateChecksum(base64Payload, '/pg/v1/refund');
 
           try {
             await axios.post(
@@ -645,16 +654,29 @@ class PaymentService {
         const totalRefunded = sumNonFailedRefunds(pushedPayment.refunds);
         const fullyRefunded = totalRefunded >= pushedPayment.amount;
         const paymentStatus = fullyRefunded ? 'refunded' : 'success';
-        const booking = await Booking.findById(payment.booking).session(session);
-        const bookingPaymentStatus = fullyRefunded
-          ? 'refunded'
-          : (booking?.paymentStatus === 'partial' ? 'partial' : (booking?.paymentStatus || 'paid'));
 
         paymentResult = await Payment.findOneAndUpdate(
           { _id: payment._id, status: 'success' },
           { $set: { status: paymentStatus } },
           { new: true, session }
         );
+
+        const booking = await Booking.findById(payment.booking).session(session);
+        const freight = booking?.finalAmount || booking?.expectedAmount || 0;
+        const bookingPayments = await Payment.find({
+          booking: payment.booking,
+          status: 'success'
+        })
+          .select('amount refunds')
+          .session(session)
+          .lean();
+        const netPaid = bookingPayments.reduce(
+          (sum, p) => sum + Math.max(0, (Number(p.amount) || 0) - sumNonFailedRefunds(p.refunds)),
+          0
+        );
+        const bookingPaymentStatus = netPaid <= 0
+          ? 'refunded'
+          : (freight > 0 && netPaid >= freight ? 'paid' : 'partial');
 
         await Booking.findOneAndUpdate(
           { _id: payment.booking },
@@ -815,12 +837,17 @@ class PaymentService {
   }
 
   /**
-   * Invoice download access: the owning customer, super-admin, or staff holding
-   * payment.read. Every other role (driver, supplier, other customers) is denied.
+   * Payment access check: the owning customer, super-admin, or staff/internal
+   * holding payment.read. Every other role is denied.
    * @param {Object} payment - Payment (customer may be populated)
    * @param {{ _id: string, role: string }} requester
+   * @param {string} [customerDeniedMessage]
    */
-  static async assertCanDownloadInvoice(payment, requester) {
+  static async assertCanAccessPayment(
+    payment,
+    requester,
+    customerDeniedMessage = 'You can only access your own payments'
+  ) {
     if (requester.role === 'super-admin') return;
 
     if (requester.role === 'customer') {
@@ -829,15 +856,29 @@ class PaymentService {
       if (ownCustomer && paymentCustomerId && String(ownCustomer._id) === String(paymentCustomerId)) {
         return;
       }
-      throw new ApiError(403, 'You can only download invoices for your own payments');
+      throw new ApiError(403, customerDeniedMessage);
     }
 
     if (requester.role === 'staff' || requester.role === 'internal') {
       if (await staffHasPermission(requester._id, 'payment', 'read')) return;
-      throw new ApiError(403, 'Missing permission to download invoices');
+      throw new ApiError(403, 'Missing permission to access payment');
     }
 
     throw new ApiError(403, 'Access denied');
+  }
+
+  /**
+   * Invoice download access: the owning customer, super-admin, or staff holding
+   * payment.read. Every other role (driver, supplier, other customers) is denied.
+   * @param {Object} payment - Payment (customer may be populated)
+   * @param {{ _id: string, role: string }} requester
+   */
+  static async assertCanDownloadInvoice(payment, requester) {
+    return PaymentService.assertCanAccessPayment(
+      payment,
+      requester,
+      'You can only download invoices for your own payments'
+    );
   }
 }
 

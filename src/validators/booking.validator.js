@@ -332,3 +332,55 @@ export const getStatsQuerySchema = z.object({
     customerId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
   })
 });
+
+export const getPaymentRequestsQuerySchema = z.object({
+  query: z.object({
+    status: z.string().trim().optional(),
+    page: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional()
+  }).passthrough()
+});
+
+export const dashboardQuerySchema = z.object({
+  query: z.object({
+    days: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional(),
+    period: z.string().trim().optional()
+  }).passthrough()
+});
+
+export const requestBookingPaymentSchema = z.object({
+  params: z.object({
+    id: z.string().min(1, 'Booking ID is required')
+  }),
+  body: z.object({
+    amount: z.number().positive('Amount must be positive').optional(),
+    type: z.string().trim().optional(),
+    note: z.string().trim().max(500).optional()
+  }).passthrough()
+});
+
+export const processPaymentRequestSchema = z.object({
+  params: z.object({
+    id: z.string().min(1, 'Booking ID is required'),
+    requestId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid payment request ID')
+  }),
+  body: z.object({
+    utrNumber: z.string().trim().max(100).optional(),
+    reason: z.string().trim().max(500).optional(),
+    note: z.string().trim().max(500).optional()
+  }).passthrough()
+});
+
+export const addBookingNoteSchema = z.object({
+  params: z.object({
+    id: z.string().min(1, 'Booking ID is required')
+  }),
+  body: z.object({
+    note: z.string().trim().min(1, 'Note is required').max(2000).optional(),
+    comment: z.string().trim().min(1, 'Comment is required').max(2000).optional(),
+    text: z.string().trim().min(1, 'Text is required').max(2000).optional()
+  }).passthrough().refine((data) => Boolean(data.note || data.comment || data.text), {
+    message: 'Note content is required'
+  })
+});

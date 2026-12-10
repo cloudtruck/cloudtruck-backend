@@ -1,27 +1,59 @@
-import Joi from 'joi';
+import { z } from 'zod';
 
-export const creditWalletSchema = Joi.object({
-  amount: Joi.number().positive().required(),
-  type: Joi.string().valid('advance', 'balance', 'adjustment').required(),
-  booking: Joi.string().hex().length(24).optional(),
-  bookingRef: Joi.string().max(100).optional(),
-  note: Joi.string().max(500).optional(),
+const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ID');
+
+export const creditWalletSchema = z.object({
+  params: z.object({
+    driverId: objectId
+  }),
+  body: z.object({
+    amount: z.number().positive('Amount must be positive'),
+    type: z.enum(['advance', 'balance', 'adjustment']),
+    booking: objectId.optional(),
+    bookingRef: z.string().max(100).optional(),
+    note: z.string().max(500).optional()
+  })
 });
 
-export const requestPayoutSchema = Joi.object({
-  amount: Joi.number().positive().required(),
-  note: Joi.string().max(500).optional(),
+export const requestPayoutSchema = z.object({
+  body: z.object({
+    amount: z.number().positive('Amount must be positive'),
+    note: z.string().max(500).optional()
+  })
 });
 
-export const approvePayoutSchema = Joi.object({
-  utrNumber: Joi.string().max(50).optional(),
+export const approvePayoutSchema = z.object({
+  params: z.object({
+    transactionId: objectId
+  }),
+  body: z.object({
+    utrNumber: z.string().max(50).optional()
+  })
 });
 
-export const rejectPayoutSchema = Joi.object({
-  reason: Joi.string().max(500).required(),
+export const rejectPayoutSchema = z.object({
+  params: z.object({
+    transactionId: objectId
+  }),
+  body: z.object({
+    reason: z.string().trim().min(1, 'Rejection reason is required').max(500)
+  })
 });
 
-export const walletQuerySchema = Joi.object({
-  page: Joi.number().integer().min(1).default(1),
-  limit: Joi.number().integer().min(1).max(100).default(20),
+export const walletQuerySchema = z.object({
+  query: z.object({
+    page: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional(),
+    status: z.string().trim().optional()
+  })
+});
+
+export const driverWalletParamSchema = z.object({
+  params: z.object({
+    driverId: objectId
+  }),
+  query: z.object({
+    page: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional()
+  })
 });

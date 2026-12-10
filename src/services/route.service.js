@@ -1,6 +1,7 @@
 import Route from '../models/route.model.js';
 import Customer from '../models/customer.model.js';
 import ApiError from '../utils/ApiError.js';
+import { regexContains } from '../utils/escapeRegex.js';
 
 /**
  * Route Service
@@ -158,9 +159,10 @@ class RouteService {
 
     if (typeof isFavorite === 'boolean') query.isFavorite = isFavorite;
     if (city) {
+      const pattern = regexContains(city);
       query.$or = [
-        { 'pickup.city': new RegExp(city, 'i') },
-        { 'drop.city': new RegExp(city, 'i') }
+        { 'pickup.city': pattern },
+        { 'drop.city': pattern }
       ];
     }
 

@@ -4,6 +4,7 @@ import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import { upload } from '../middlewares/upload.middleware.js';
+import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
 import {
   createEwayBillSchema,
   getEwayBillsQuerySchema,
@@ -46,6 +47,7 @@ router.post(
   verifyJWT,
   checkRole('staff', 'internal', 'super-admin'),
   requirePermission('eway-bill', 'read'),
+  uploadLimiter,
   upload.single('file'),
   ewayBillController.parseEwayBillPdf
 );

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { paginationPlugin } from '../utils/plugins/pagination.plugin.js';
+import { regexContains } from '../utils/escapeRegex.js';
 
 const { Schema } = mongoose;
 
@@ -163,7 +164,7 @@ supplierSchema.statics.findByDriver = function (driverId) {
 };
 
 supplierSchema.statics.search = function (term) {
-  const regex = new RegExp(term, 'i');
+  const regex = regexContains(term);
   return this.find({
     isDeleted: false,
     $or: [

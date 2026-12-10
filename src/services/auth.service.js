@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import User from '../models/user.model.js';
 import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
@@ -302,73 +303,82 @@ class AuthService {
       permissions
     } = data;
 
-    // Check if email already exists
-    if (email) {
-      const existingUser = await User.findOne({ email, isDeleted: false });
-      if (existingUser) {
-        throw new ApiError(400, 'Email already registered');
-      }
-    }
-
-    // Check if phone number already exists (Global unique check)
-    if (phone) {
-      const normalizedPhone = normalizePhone(phone);
-      const existingPhoneUser = await User.findOne({ phone: normalizedPhone, isDeleted: false });
-      if (existingPhoneUser) {
-        throw new ApiError(400, `Phone number already registered with role (${existingPhoneUser.role})`);
-      }
-    }
-
     // Validate role
     if (!['staff', 'internal'].includes(role)) {
       throw new ApiError(400, 'Invalid role for staff registration');
     }
 
-    // Verify reporting manager if provided
-    if (reportingManager) {
-      const manager = await Staff.findById(reportingManager);
-      if (!manager || manager.isDeleted) {
-        throw new ApiError(404, 'Reporting manager not found');
-      }
-    }
+    const session = await mongoose.startSession();
+    let userObject;
 
-    // Verify permissions if provided
-    if (permissions && permissions.length > 0) {
-      const validPermissions = await Permission.find({
-        _id: { $in: permissions },
-        isDeleted: false
+    try {
+      await session.withTransaction(async () => {
+        // Check if email already exists
+        if (email) {
+          const existingUser = await User.findOne({ email, isDeleted: false }).session(session);
+          if (existingUser) {
+            throw new ApiError(400, 'Email already registered');
+          }
+        }
+
+        // Check if phone number already exists (Global unique check)
+        if (phone) {
+          const normalizedPhone = normalizePhone(phone);
+          const existingPhoneUser = await User.findOne({ phone: normalizedPhone, isDeleted: false }).session(session);
+          if (existingPhoneUser) {
+            throw new ApiError(400, `Phone number already registered with role (${existingPhoneUser.role})`);
+          }
+        }
+
+        // Verify reporting manager if provided
+        if (reportingManager) {
+          const manager = await Staff.findById(reportingManager).session(session);
+          if (!manager || manager.isDeleted) {
+            throw new ApiError(404, 'Reporting manager not found');
+          }
+        }
+
+        // Verify permissions if provided
+        if (permissions && permissions.length > 0) {
+          const validPermissions = await Permission.find({
+            _id: { $in: permissions },
+            isDeleted: false
+          }).session(session);
+          if (validPermissions.length !== permissions.length) {
+            throw new ApiError(400, 'One or more invalid permissions');
+          }
+        }
+
+        // Create user
+        const [user] = await User.create([{
+          email,
+          phone,
+          password,
+          role,
+          status: 'active',
+          createdBy
+        }], { session });
+
+        // Create staff profile
+        await Staff.create([{
+          user: user._id,
+          name,
+          department,
+          title,
+          reportingManager,
+          workingHours,
+          permissions: permissions || [],
+          isActive: true,
+          createdBy
+        }], { session });
+
+        // Remove sensitive data
+        userObject = user.toObject();
+        delete userObject.password;
       });
-      if (validPermissions.length !== permissions.length) {
-        throw new ApiError(400, 'One or more invalid permissions');
-      }
+    } finally {
+      await session.endSession();
     }
-
-    // Create user
-    const user = await User.create({
-      email,
-      phone,
-      password,
-      role,
-      status: 'active',
-      createdBy
-    });
-
-    // Create staff profile
-    await Staff.create({
-      user: user._id,
-      name,
-      department,
-      title,
-      reportingManager,
-      workingHours,
-      permissions: permissions || [],
-      isActive: true,
-      createdBy
-    });
-
-    // Remove sensitive data
-    const userObject = user.toObject();
-    delete userObject.password;
 
     return userObject;
   }

@@ -197,3 +197,70 @@ export const getBookingHistoryQuerySchema = z.object({
     sort: z.string().optional()
   })
 });
+
+const customerObjectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ID');
+
+export const myLocationIdParamSchema = z.object({
+  params: z.object({
+    locId: customerObjectId
+  })
+});
+
+export const locationIdParamSchema = z.object({
+  params: z.object({
+    id: customerObjectId,
+    locId: customerObjectId
+  })
+});
+
+export const addMyLocationSchema = z.object({
+  body: z.object({
+    name: z.string().trim().optional(),
+    address: z.string().trim().min(1, 'Address is required'),
+    city: z.string().trim().optional(),
+    state: z.string().trim().optional(),
+    pincode: z.string().trim().optional()
+  }).passthrough()
+});
+
+export const addCustomerLocationSchema = z.object({
+  params: z.object({
+    id: customerObjectId
+  }),
+  body: z.object({
+    name: z.string().trim().optional(),
+    address: z.string().trim().min(1, 'Address is required'),
+    city: z.string().trim().optional(),
+    state: z.string().trim().optional(),
+    pincode: z.string().trim().optional()
+  }).passthrough()
+});
+
+export const addCustomerChargeSchema = z.object({
+  params: z.object({
+    id: customerObjectId
+  }),
+  body: z.object({
+    type: z.string().trim().min(1, 'Charge type is required'),
+    amount: z.number(),
+    remarks: z.string().trim().max(500).optional(),
+    chargeType: z.string().trim().optional()
+  }).passthrough()
+});
+
+export const chargeIdParamSchema = z.object({
+  params: z.object({
+    id: customerObjectId,
+    chargeId: customerObjectId
+  })
+});
+
+export const addCustomerCommentSchema = z.object({
+  params: z.object({
+    id: customerObjectId
+  }),
+  body: z.object({
+    topic: z.string().trim().optional(),
+    comment: z.string().trim().min(1, 'Comment is required').max(2000)
+  }).passthrough()
+});

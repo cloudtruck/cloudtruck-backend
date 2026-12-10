@@ -23,9 +23,15 @@ import {
   getNearbyDriversQuerySchema,
   getTripHistoryQuerySchema,
   getMyTripHistoryQuerySchema,
-  addMyTruckSchema
+  addMyTruckSchema,
+  getAvailableDriversQuerySchema,
+  driverBankAccountIdParamSchema,
+  addDriverBankAccountSchema,
+  updateDriverBankAccountSchema
 } from '../validators/driver.validator.js';
+import { requestPayoutSchema } from '../validators/wallet.validator.js';
 import { upload } from '../middlewares/upload.middleware.js';
+import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
 
 const router = express.Router();
 
@@ -47,6 +53,7 @@ router.get('/my-account-info', verifyJWT, checkRole('driver'), driverController.
 router.post('/my-kyc', verifyJWT, checkRole('driver'), validate(submitDriverKycSchema), driverController.submitKyc);
 router.post('/my-truck', verifyJWT, checkRole('driver'), validate(addMyTruckSchema), driverController.addMyTruck);
 router.post('/my-account-info', verifyJWT, checkRole('driver'),
+  uploadLimiter,
   upload.fields([
     { name: 'chequeImage', maxCount: 1 },
     { name: 'tdsDocument', maxCount: 1 },
@@ -57,7 +64,7 @@ router.post('/my-account-info', verifyJWT, checkRole('driver'),
   driverController.submitAccountInfo
 );
 router.get('/my-wallet',          verifyJWT, checkRole('driver'), walletController.getMyWallet);
-router.post('/my-wallet/withdraw', verifyJWT, checkRole('driver'), walletController.requestPayout);
+router.post('/my-wallet/withdraw', verifyJWT, checkRole('driver'), validate(requestPayoutSchema), walletController.requestPayout);
 router.get('/my-performance', verifyJWT, checkRole('driver'), validate(getPerformanceQuerySchema), driverController.getMyPerformance);
 router.get('/my-trip-history', verifyJWT, checkRole('driver'), validate(getMyTripHistoryQuerySchema), driverController.getMyTripHistory);
 router.post('/my-location', verifyJWT, checkRole('driver'), validate(updateLocationSchema), driverController.updateMyLocation);
@@ -66,7 +73,7 @@ router.delete('/my-account', verifyJWT, checkRole('driver'), driverController.de
 
 // Staff/Admin routes - list and view
 router.get('/', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'read'), validate(getDriversQuerySchema), driverController.getAllDrivers);
-router.get('/available', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'read'), driverController.getAvailableDrivers);
+router.get('/available', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'read'), validate(getAvailableDriversQuerySchema), driverController.getAvailableDrivers);
 // Explicit user-based lookup
 router.get('/by-user/:userId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'read'), validate(userIdParamSchema), driverController.getDriverByUser);
 // Primary lookup by driver document id (document-first, then fallback to user)
@@ -75,7 +82,7 @@ router.get('/:id/performance', verifyJWT, checkRole('driver', 'staff', 'internal
 router.get('/:id/trip-history', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverRead), validate(getTripHistoryQuerySchema), driverController.getTripHistory);
 
 // Staff/Admin routes - update
-router.patch('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), validate(updateDriverSchema), driverController.updateDriver);
+router.patch('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverUpdate), validate(updateDriverSchema), driverController.updateDriver);
 router.post('/:id/location', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverUpdate), validate(updateLocationSchema), driverController.updateLocation);
 router.patch('/:id/availability', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-admin'), requirePermissionForStaff(driverUpdate), validate(updateAvailabilitySchema), driverController.updateAvailability);
 
@@ -92,8 +99,8 @@ router.post('/:id/rating', verifyJWT, checkRole('customer', 'staff', 'internal',
 router.delete('/:id', verifyJWT, checkRole('super-admin', 'internal', 'staff'), requirePermission('driver', 'delete'), validate(driverIdParamSchema), requireDeleteApproval('driver', 'Driver'), driverController.deleteDriver);
 
 // Bank account CRUD (staff/admin)
-router.post('/:id/bank-accounts',                     verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'create'), driverController.addBankAccount);
-router.patch('/:id/bank-accounts/:accountId',         verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'update'), driverController.updateBankAccount);
-router.delete('/:id/bank-accounts/:accountId',        verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'delete'), driverController.removeBankAccount);
+router.post('/:id/bank-accounts',                     verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'create'), validate(addDriverBankAccountSchema), driverController.addBankAccount);
+router.patch('/:id/bank-accounts/:accountId',         verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'update'), validate(updateDriverBankAccountSchema), driverController.updateBankAccount);
+router.delete('/:id/bank-accounts/:accountId',        verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('driver', 'delete'), validate(driverBankAccountIdParamSchema), driverController.removeBankAccount);
 
 export default router;

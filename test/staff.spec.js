@@ -9,7 +9,9 @@ describe('Staff API', function() {
 
   before(async function() {
     await startTestDB();
-    internalAuth = await makeAuthHeaderForRole('internal');
+    // Staff writes are gated on staff.manage. An internal user has no Staff
+    // record by default, so grant the test permission set explicitly.
+    internalAuth = await makeAuthHeaderForRole('internal', { grantStaffPermissions: true });
   });
 
   after(async function() {

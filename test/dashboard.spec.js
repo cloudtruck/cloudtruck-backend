@@ -40,11 +40,41 @@ describe('Dashboard endpoints', function () {
     await AuditLog.create({ user: b._id, action: 'CREATE_BOOKING', entityType: 'booking', entityId: b._id, context: { description: 'Booking created for test' } });
     await AuditLog.create({ user: b._id, action: 'ASSIGN_DRIVER', entityType: 'booking', entityId: b._id, context: { description: 'Driver assigned' } });
 
+    // Real audit writers set no context.description — messages must be built from changes + booking lookup
+    const Driver = (await import('../src/models/driver.model.js')).default;
+    const Vehicle = (await import('../src/models/vehicle.model.js')).default;
+    const driverUser = await User.create({ role: 'driver', status: 'active', phone: `+15553${Date.now().toString().slice(-6)}` });
+    const driver = await Driver.create({ user: driverUser._id, name: 'Activity Driver', licenseNumber: `DL${Date.now()}`, isVerified: true, availability: 'available' });
+    const vehicle = await Vehicle.create({
+      vehicleNumber: `DL01AB${String(Date.now()).slice(-4)}`,
+      truckType: '17ft',
+      length: { value: 20, unit: 'ft' },
+      capacity: { value: 10, unit: 'tons' },
+      bodyType: 'closed',
+      expiryDates: { insurance: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365) },
+      owner: driver._id,
+      availability: 'available',
+      verificationStatus: 'verified'
+    });
+    await AuditLog.create({ user: user._id, action: 'CREATE_BOOKING', entityType: 'booking', entityId: b._id, changes: { before: null, after: { bookingId: b.bookingId } } });
+    await AuditLog.create({ user: user._id, action: 'ASSIGN_DRIVER', entityType: 'booking', entityId: b._id, changes: { before: { driver: null, vehicle: null }, after: { driver: driver._id, vehicle: vehicle._id } } });
+    await AuditLog.create({ user: user._id, action: 'UPDATE_BOOKING_STATUS', entityType: 'booking', entityId: b._id, changes: { before: { status: 'created' }, after: { status: 'driver-en-route' } } });
+
     const res = await request(app).get('/api/v1/bookings/dashboard/activities').set('Authorization', staffAuth).expect(200);
 
     expect(res.body.data).to.be.an('array');
     expect(res.body.data.some(a => a.type === 'booking_created')).to.be.true;
     expect(res.body.data.some(a => a.type === 'driver_assigned')).to.be.true;
+
+    const humanized = (msg, label) => {
+      const found = res.body.data.find(a => a.message === msg);
+      expect(found, `${label}: ${JSON.stringify(res.body.data.map(a => a.message))}`).to.exist;
+      expect(found.bookingId).to.equal(b.bookingId); // human BK… id, not the Mongo _id
+    };
+    humanized(`Booking ${b.bookingId} created · A → B`, 'create message');
+    humanized(`Activity Driver assigned (${vehicle.vehicleNumber}) for ${b.bookingId}`, 'assign message');
+    humanized(`Booking ${b.bookingId}: created → driver en route`, 'status message');
+    expect(res.body.data.some(a => /CREATE_BOOKING|UPDATE_BOOKING_STATUS|ASSIGN_DRIVER| on booking/.test(a.message))).to.be.false;
 
     // Now test stats with percent-change: create some bookings in the previous and current period
     const now = new Date();

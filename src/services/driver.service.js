@@ -10,6 +10,7 @@ import DocumentService from './document.service.js';
 import NotificationService from './notification.service.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
+import { regexContains } from '../utils/escapeRegex.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
 
 /**
@@ -220,10 +221,11 @@ class DriverService {
     }
 
     if (search) {
+      const searchRegex = regexContains(search);
       andConditions.push({
         $or: [
-          { name: { $regex: search, $options: 'i' } },
-          { licenseNumber: { $regex: search, $options: 'i' } }
+          { name: searchRegex },
+          { licenseNumber: searchRegex }
         ]
       });
     }
@@ -910,10 +912,11 @@ class DriverService {
 
     // Search by bookingId or pickup/drop city
     if (search) {
+      const searchRegex = regexContains(search);
       query.$or = [
-        { bookingId: { $regex: search, $options: 'i' } },
-        { 'pickup.city': { $regex: search, $options: 'i' } },
-        { 'drop.city': { $regex: search, $options: 'i' } }
+        { bookingId: searchRegex },
+        { 'pickup.city': searchRegex },
+        { 'drop.city': searchRegex }
       ];
     }
 
@@ -926,7 +929,7 @@ class DriverService {
     if (customerName) {
       const Customer = mongoose.model('Customer');
       const matchingCustomers = await Customer.find({
-        companyName: { $regex: customerName, $options: 'i' },
+        companyName: regexContains(customerName),
         isDeleted: false
       }).select('_id').lean();
 

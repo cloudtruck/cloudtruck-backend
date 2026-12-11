@@ -4,6 +4,7 @@ import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import { upload } from '../middlewares/upload.middleware.js';
+import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { requireDeleteApproval } from '../middlewares/requireDeleteApproval.js';
 import {
   uploadDocumentSchema,
@@ -23,6 +24,7 @@ router.use(verifyJWT);
 router.post(
   '/',
   checkRole('customer', 'driver', 'staff', 'internal', 'super-admin'),
+  uploadLimiter,
   upload.single('file'),
   validate(uploadDocumentSchema),
   documentController.uploadDocument
@@ -53,6 +55,7 @@ router.delete(
 router.post(
   '/booking/:bookingId/pod',
   checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  uploadLimiter,
   upload.fields([
     { name: 'pod', maxCount: 5 },
     { name: 'lrCopy', maxCount: 5 },
@@ -67,6 +70,7 @@ router.post(
 router.post(
   '/booking/:bookingId/lr',
   checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  uploadLimiter,
   upload.array('files', 5),
   validate(uploadLRSchema),
   documentController.uploadLR
@@ -85,6 +89,7 @@ router.delete(
 router.post(
   '/booking/:bookingId/loading-images',
   checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  uploadLimiter,
   upload.array('files', 10),
   validate(bookingIdParamSchema),
   documentController.uploadLoadingImages
@@ -94,13 +99,19 @@ router.post(
 router.post(
   '/booking/:bookingId/other-documents',
   checkRole('driver', 'staff', 'internal', 'super-admin'),
+  uploadLimiter,
   upload.array('files', 6),
   validate(bookingIdParamSchema),
   documentController.uploadOtherDocuments
 );
 
 // Get all documents for booking
-router.get('/booking/:bookingId', validate(bookingIdParamSchema), documentController.getBookingDocuments);
+router.get(
+  '/booking/:bookingId',
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  validate(bookingIdParamSchema),
+  documentController.getBookingDocuments
+);
 
 // Get POD for booking (customer, driver, staff)
 router.get(
@@ -135,6 +146,11 @@ router.get(
 );
 
 // Get signed download URL
-router.get('/signed-url/:cloudinaryId', validate(getSignedUrlSchema), documentController.getSignedUrl);
+router.get(
+  '/signed-url/:cloudinaryId',
+  checkRole('customer', 'driver', 'supplier', 'staff', 'internal', 'super-admin'),
+  validate(getSignedUrlSchema),
+  documentController.getSignedUrl
+);
 
 export default router;

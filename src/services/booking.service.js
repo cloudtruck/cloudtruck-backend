@@ -5,6 +5,7 @@ import Driver from '../models/driver.model.js';
 import Supplier from '../models/supplier.model.js';
 import { assertBookingAccess, assertBookingReadable, isOpenIndentFor } from '../utils/bookingAccess.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
+import { escapeRegex } from '../utils/escapeRegex.js';
 import Vehicle from '../models/vehicle.model.js';
 import Staff from '../models/staff.model.js';
 import User from '../models/user.model.js';
@@ -368,7 +369,8 @@ class BookingService {
           booking.vehicle = vehicle._id;
           // If driverId not provided, try to find driver from vehicle's owner
           let resolvedDriverId = driverIdFromData;
-          if (!resolvedDriverId && vehicle.driver) resolvedDriverId = vehicle.driver;
+          if (!resolvedDriverId && vehicle.currentDriver) resolvedDriverId = vehicle.currentDriver;
+          if (!resolvedDriverId && vehicle.owner) resolvedDriverId = vehicle.owner;
           if (resolvedDriverId && mongoose.isValidObjectId(resolvedDriverId)) {
             const driver = await Driver.findById(resolvedDriverId);
             if (driver) {
@@ -377,10 +379,10 @@ class BookingService {
               booking.statusHistory.push({ status: 'assigned', updatedBy: userId, timestamp: new Date() });
               // Update driver availability
               driver.currentBooking = booking._id;
-              driver.status = 'on-trip';
+              driver.availability = 'on-trip';
               await driver.save();
               // Update vehicle
-              vehicle.status = 'assigned';
+              vehicle.availability = 'on-trip';
               await vehicle.save();
             }
           }
@@ -596,14 +598,14 @@ class BookingService {
       query.$and = query.$and || [];
       query.$and.push({
         $or: [
-          { 'pickup.city': new RegExp(city, 'i') },
-          { 'drop.city': new RegExp(city, 'i') }
+          { 'pickup.city': new RegExp(escapeRegex(city), 'i') },
+          { 'drop.city': new RegExp(escapeRegex(city), 'i') }
         ]
       });
     }
 
     if (search) {
-      const searchRegex = new RegExp(search, 'i');
+      const searchRegex = new RegExp(escapeRegex(search), 'i');
 
       // Pre-lookup: customers matching search term
       const matchingCustomers = await Customer.find({
@@ -670,7 +672,7 @@ class BookingService {
     });
 
     // Enrich populated fields for frontend consumption
-    const docs = result.docs || [];
+    const docs = result.data || [];
     if (docs.length) {
       const userIds = new Set();
       for (const b of docs) {
@@ -688,7 +690,7 @@ class BookingService {
           for (const u of userList) staffByUser[u._id.toString()] = u.email || null;
         }
       }
-      result.docs = docs.map(b => {
+      result.data = docs.map(b => {
         const plain = b.toObject ? b.toObject() : { ...b };
         // Flatten createdByStaff (User ref) → { _id, name }
         if (plain.createdByStaff) {
@@ -823,7 +825,7 @@ class BookingService {
       status: newStatus,
       updatedBy: userId,
       timestamp: new Date(),
-      note: metadata.note
+      notes: metadata.note
     });
 
     if (newStatus === 'loaded') {
@@ -1215,25 +1217,42 @@ class BookingService {
    * @returns {Promise<Object>} Updated booking
    */
   static async assignDriver(bookingId, driverId, vehicleId, userId) {
-    const booking = await Booking.findOne({
+    const session = await mongoose.startSession();
+    let result;
+    try {
+      await session.withTransaction(async () => {
+        result = await BookingService._assignDriverInTransaction(bookingId, driverId, vehicleId, userId, session);
+      });
+    } finally {
+      await session.endSession();
+    }
+    return result;
+  }
+
+  static async _assignDriverInTransaction(bookingId, driverId, vehicleId, userId, session) {
+    const bookingFilter = {
       $or: [{ _id: bookingId }, { bookingId }],
       isDeleted: false
-    });
+    };
 
-    if (!booking) {
+    const bookingSnapshot = await Booking.findOne(bookingFilter).session(session);
+
+    if (!bookingSnapshot) {
       throw new ApiError(404, 'Booking not found');
     }
 
-    if (!['created', 'under-review'].includes(booking.status)) {
+    let booking;
+
+    if (!['created', 'under-review'].includes(bookingSnapshot.status)) {
       throw new ApiError(400, 'Cannot assign driver. Booking already assigned or in progress');
     }
 
     // Find staff profile
-    let staff = await Staff.findOne({ user: userId });
+    let staff = await Staff.findOne({ user: userId }).session(session);
     
     // If no staff profile, check if user is admin/super-admin
     if (!staff) {
-      const user = await User.findById(userId);
+      const user = await User.findById(userId).session(session);
       if (user && user.role === 'super-admin') {
         // Create an ad-hoc staff object for validation if they are admin
         staff = { user: userId, name: user.name || 'Admin' };
@@ -1245,7 +1264,7 @@ class BookingService {
     }
 
     // Verify driver exists and is available
-    const driver = await Driver.findById(driverId);
+    const driver = await Driver.findById(driverId).session(session);
     if (!driver || driver.isDeleted) {
       throw new ApiError(404, 'Driver not found');
     }
@@ -1264,7 +1283,7 @@ class BookingService {
     }
 
     // Verify vehicle exists and is available
-    const vehicle = await Vehicle.findById(vehicleId);
+    const vehicle = await Vehicle.findById(vehicleId).session(session);
     if (!vehicle || vehicle.isDeleted) {
       throw new ApiError(404, 'Vehicle not found');
     }
@@ -1282,57 +1301,108 @@ class BookingService {
     }
 
     // Verify vehicle matches booking requirements
-    if (vehicle.truckType !== booking.truckTypeNeeded) {
+    if (vehicle.truckType !== bookingSnapshot.truckTypeNeeded) {
       throw new ApiError(400, 'Vehicle type does not match booking requirements');
     }
 
-    // Save booking first, then update driver & vehicle. If any step fails, rollback booking to previous state.
-    const oldBookingState = {
-      driver: booking.driver,
-      vehicle: booking.vehicle,
-      status: booking.status,
-      assignedBy: booking.assignedBy,
-      assignedAt: booking.assignedAt
-    };
-
     try {
-      // Update booking
-      booking.driver = driverId;
-      booking.vehicle = vehicleId;
-      booking.assignedBy = staff._id || userId;
-      booking.assignedAt = new Date();
-      booking.status = 'assigned';
-      // Auto-set supplierEntity from the driver's supplier if not already set
-      if (!booking.supplierEntity && driver.supplierOwner) {
-        booking.supplierEntity = driver.supplierOwner._id || driver.supplierOwner;
-      }
-      booking.statusHistory.push({
+      const $set = {
+        driver: driver._id,
+        vehicle: vehicle._id,
+        assignedBy: staff._id || userId,
+        assignedAt: new Date(),
         status: 'assigned',
-        updatedBy: userId,
-        timestamp: new Date(),
-        note: `Assigned driver ${driver.name} with vehicle ${vehicle.vehicleNumber}`
-      });
-
-      await booking.save();
-
-      // Update driver assignment
-      if (driver.currentBooking) {
-        driver.nextBooking = booking._id;
-        // Keep status as available since they are still on current booking at destination
-      } else {
-        driver.currentBooking = booking._id;
-        driver.availability = 'on-trip';
+      };
+      // Auto-set supplierEntity from the driver's supplier if not already set
+      if (!bookingSnapshot.supplierEntity && driver.supplierOwner) {
+        $set.supplierEntity = driver.supplierOwner._id || driver.supplierOwner;
       }
-      await driver.save();
 
-      // Update vehicle assignment
-      if (vehicle.currentBooking) {
-        vehicle.nextBooking = booking._id;
-      } else {
-        vehicle.currentBooking = booking._id;
-        vehicle.availability = 'on-trip';
+      // Atomically claim the still-unassigned booking.
+      booking = await Booking.findOneAndUpdate(
+        { ...bookingFilter, status: { $in: ['created', 'under-review'] } },
+        {
+          $set,
+          $push: {
+            statusHistory: {
+              status: 'assigned',
+              updatedBy: userId,
+              timestamp: new Date(),
+              notes: `Assigned driver ${driver.name} with vehicle ${vehicle.vehicleNumber}`
+            }
+          }
+        },
+        { new: true, session }
+      );
+
+      if (!booking) {
+        throw new ApiError(400, 'Cannot assign driver. Booking already assigned or in progress');
       }
-      await vehicle.save();
+
+      // Atomically claim a driver slot; concurrent assignments cannot double-book.
+      const driverBaseFilter = {
+        _id: driver._id,
+        isDeleted: false,
+        isBlacklisted: false,
+        availability: { $ne: 'offline' },
+      };
+      let claimedDriver = await Driver.findOneAndUpdate(
+        {
+          ...driverBaseFilter,
+          $or: [{ currentBooking: null }, { currentBooking: { $exists: false } }],
+        },
+        { $set: { currentBooking: booking._id, availability: 'on-trip' } },
+        { session }
+      );
+
+      if (!claimedDriver) {
+        claimedDriver = await Driver.findOneAndUpdate(
+          {
+            ...driverBaseFilter,
+            currentBooking: { $ne: null },
+            $or: [{ nextBooking: null }, { nextBooking: { $exists: false } }],
+          },
+          { $set: { nextBooking: booking._id } },
+          { session }
+        );
+      }
+
+      if (!claimedDriver) {
+        throw new ApiError(400, 'Driver is already fully booked with current and next assignments');
+      }
+
+      // Atomically claim a vehicle slot; concurrent assignments cannot double-book.
+      const vehicleBaseFilter = {
+        _id: vehicle._id,
+        isDeleted: false,
+        availability: { $ne: 'offline' },
+        verificationStatus: 'verified',
+        truckType: bookingSnapshot.truckTypeNeeded,
+      };
+      let claimedVehicle = await Vehicle.findOneAndUpdate(
+        {
+          ...vehicleBaseFilter,
+          $or: [{ currentBooking: null }, { currentBooking: { $exists: false } }],
+        },
+        { $set: { currentBooking: booking._id, availability: 'on-trip' } },
+        { session }
+      );
+
+      if (!claimedVehicle) {
+        claimedVehicle = await Vehicle.findOneAndUpdate(
+          {
+            ...vehicleBaseFilter,
+            currentBooking: { $ne: null },
+            $or: [{ nextBooking: null }, { nextBooking: { $exists: false } }],
+          },
+          { $set: { nextBooking: booking._id } },
+          { session }
+        );
+      }
+
+      if (!claimedVehicle) {
+        throw new ApiError(400, 'Vehicle already has both current and next bookings assigned');
+      }
 
       // Update staff metrics only if staff profile exists (not an ad-hoc admin user)
       if (staff && staff._id) {
@@ -1350,7 +1420,7 @@ class BookingService {
           staff.assignedBookings = [];
         }
         staff.assignedBookings.push(booking._id);
-        await staff.save();
+        await staff.save({ session });
       }
 
       // Check if booking has linked E-way bill and auto-sync Part-B
@@ -1359,7 +1429,7 @@ class BookingService {
           bookingId: booking._id,
           isDeleted: false,
           status: { $in: ['draft', 'active'] }
-        });
+        }).session(session);
 
         if (linkedEwayBill) {
           logger.info(`Auto-syncing Part-B for E-way bill ${linkedEwayBill.ewayBillNumber} with vehicle ${vehicle.vehicleNumber}`);
@@ -1382,7 +1452,7 @@ class BookingService {
       }
 
       // Audit log
-      await AuditLog.create({
+      await AuditLog.create([{
         user: userId,
         action: 'ASSIGN_DRIVER',
         entityType: 'booking',
@@ -1391,16 +1461,10 @@ class BookingService {
           before: { driver: null, vehicle: null, status: 'assigned' },
           after: { driver: driverId, vehicle: vehicleId }
         }
-      });
+      }], { session });
 
     } catch (err) {
-      // Rollback booking if something fails after booking was saved
-      booking.driver = oldBookingState.driver;
-      booking.vehicle = oldBookingState.vehicle;
-      booking.status = oldBookingState.status;
-      booking.assignedBy = oldBookingState.assignedBy;
-      booking.assignedAt = oldBookingState.assignedAt;
-      await booking.save().catch(() => {}); // best-effort rollback
+      // session.withTransaction rolls back every document changed in this assignment.
       throw err;
     }
 
@@ -1454,9 +1518,61 @@ class BookingService {
     ];
 
     const logs = await AuditLog.find({ entityType: 'booking', action: { $in: ACTIONS } })
+      .select('+changes.before +changes.after') // select:false in schema; needed for status/driver messages below
       .sort({ timestamp: -1 })
       .limit(limit)
       .lean();
+
+    // Resolve human labels (BK id, route, driver/vehicle) for this page of logs.
+    // Audit writers never set context.description, so messages are built here from
+    // the stored changes — this also fixes historic logs without a backfill.
+    const bookingById = new Map();
+    const entityIds = [...new Set(logs.map((l) => String(l.entityId)))];
+    if (entityIds.length) {
+      const bookings = await Booking.find({ _id: { $in: entityIds } })
+        .select('bookingId pickup.city drop.city')
+        .lean();
+      bookings.forEach((b) => bookingById.set(String(b._id), b));
+    }
+    const assignedIds = (key) => [...new Set(logs.map((l) => l.changes?.after?.[key]).filter(Boolean).map(String))];
+    const [driverDocs, vehicleDocs] = await Promise.all([
+      assignedIds('driver').length ? Driver.find({ _id: { $in: assignedIds('driver') } }).select('name').lean() : [],
+      assignedIds('vehicle').length ? Vehicle.find({ _id: { $in: assignedIds('vehicle') } }).select('vehicleNumber').lean() : []
+    ]);
+    const driverById = new Map(driverDocs.map((d) => [String(d._id), d]));
+    const vehicleById = new Map(vehicleDocs.map((v) => [String(v._id), v]));
+
+    const labelStatus = (s) => (s ? String(s).replace(/-/g, ' ') : '');
+    const buildMessage = (l, booking, ref) => {
+      if (l.context?.description) return l.context.description;
+      const route = [booking?.pickup?.city || l.changes?.after?.pickup?.city, booking?.drop?.city || l.changes?.after?.drop?.city].filter(Boolean).join(' → ');
+      const forRef = ref ? ` ${ref}` : '';
+      const onRef = ref ? ` for ${ref}` : '';
+      switch (l.action) {
+        case 'CREATE_BOOKING':
+          return `Booking${forRef} created${route ? ` · ${route}` : ''}`;
+        case 'ASSIGN_DRIVER': {
+          const driver = driverById.get(String(l.changes?.after?.driver || ''));
+          const vehicle = vehicleById.get(String(l.changes?.after?.vehicle || ''));
+          return `${driver?.name || 'Driver'} assigned${vehicle?.vehicleNumber ? ` (${vehicle.vehicleNumber})` : ''}${onRef}`;
+        }
+        case 'UPDATE_BOOKING_STATUS': {
+          const from = labelStatus(l.changes?.before?.status);
+          const to = labelStatus(l.changes?.after?.status);
+          if (from && to) return `Booking${forRef}: ${from} → ${to}`;
+          return to ? `Booking${forRef} status updated to ${to}` : `Booking${forRef} status updated`;
+        }
+        case 'UPLOAD_DOCUMENT':
+          return `Document uploaded${onRef}`;
+        case 'MARK_PAYMENT_RECEIVED':
+          return `Payment received${onRef}`;
+        case 'CREATE_PAYMENT':
+        case 'UPDATE_PAYMENT':
+          return `Payment recorded${onRef}`;
+        default:
+          return `Booking${forRef} updated`;
+      }
+    };
 
     // Map audit log to activity shape expected by frontend
     const activities = logs.map((l) => {
@@ -1466,11 +1582,15 @@ class BookingService {
       else if (l.action === 'UPLOAD_DOCUMENT' && l.context && /pod/i.test(l.context.description || '')) type = 'pod_uploaded';
       else if (l.action === 'MARK_PAYMENT_RECEIVED' || l.action === 'CREATE_PAYMENT') type = 'payment_received';
 
+      const booking = bookingById.get(String(l.entityId));
+      const bookingId = booking?.bookingId || l.changes?.after?.bookingId || undefined;
+
       return {
         _id: l._id,
         type,
-        message: l.context?.description || `${l.action} on booking`,
-        bookingId: l.entityId,
+        message: buildMessage(l, booking, bookingId),
+        bookingId, // human BK… id shown in the UI badge
+        entityId: l.entityId, // Mongo id, kept for linking — not displayed
         timestamp: l.timestamp,
         metadata: l.context || {}
       };
@@ -1613,7 +1733,7 @@ class BookingService {
       status: 'cancelled',
       updatedBy: user._id,
       timestamp: new Date(),
-      note: reason
+      notes: reason
     });
 
     await booking.save();
@@ -1711,7 +1831,8 @@ class BookingService {
    * @returns {Promise<Object>} Updated booking
    */
   static async addDelay(bookingId, delayData, userId) {
-    const { reason, estimatedDelay } = delayData;
+    const { reason, delayTime, estimatedDelay } = delayData;
+    const effectiveDelayTime = delayTime ?? estimatedDelay;
 
     const booking = await Booking.findOne({
       $or: [{ _id: bookingId }, { bookingId }],
@@ -1725,7 +1846,7 @@ class BookingService {
     // Add delay
     booking.delays.push({
       reason,
-      estimatedDelay,
+      delayTime: effectiveDelayTime,
       reportedBy: userId,
       reportedAt: new Date()
     });
@@ -1888,8 +2009,8 @@ class BookingService {
       query.$and = query.$and || [];
       query.$and.push({
         $or: [
-          { 'pickup.city': new RegExp(city, 'i') },
-          { 'drop.city': new RegExp(city, 'i') }
+          { 'pickup.city': new RegExp(escapeRegex(city), 'i') },
+          { 'drop.city': new RegExp(escapeRegex(city), 'i') }
         ]
       });
     }
@@ -1898,8 +2019,8 @@ class BookingService {
       query.$and = query.$and || [];
       query.$and.push({
         $or: [
-          { 'pickup.city': new RegExp(pickupCity, 'i') },
-          { 'pickup.address': new RegExp(pickupCity, 'i') }
+          { 'pickup.city': new RegExp(escapeRegex(pickupCity), 'i') },
+          { 'pickup.address': new RegExp(escapeRegex(pickupCity), 'i') }
         ]
       });
     }
@@ -1908,8 +2029,8 @@ class BookingService {
       query.$and = query.$and || [];
       query.$and.push({
         $or: [
-          { 'drop.city': new RegExp(dropCity, 'i') },
-          { 'drop.address': new RegExp(dropCity, 'i') }
+          { 'drop.city': new RegExp(escapeRegex(dropCity), 'i') },
+          { 'drop.address': new RegExp(escapeRegex(dropCity), 'i') }
         ]
       });
     }
@@ -1957,7 +2078,7 @@ class BookingService {
         const myTruckTypes = [...new Set(vehicles.map(v => v.truckType).filter(Boolean))];
         if (myTruckTypes.length > 0) {
           // Support flexible regex matching (e.g. 'tata-ace' vs 'Tata Ace')
-          const regexList = myTruckTypes.map(t => new RegExp(t.replace(/-/g, '[-\\s]?'), 'i'));
+          const regexList = myTruckTypes.map(t => new RegExp(escapeRegex(t).replace(/-/g, '[-\\s]?'), 'i'));
           query.truckTypeNeeded = { $in: regexList };
         }
       }
@@ -1989,49 +2110,56 @@ class BookingService {
    * @returns {Promise<Object>} Updated booking
    */
   static async expressInterest(bookingId, actorId, actorType = 'driver', offeredPrice = null) {
-    const booking = await Booking.findById(bookingId);
-    if (!booking) throw new ApiError(404, 'Booking not found');
-
-    if (!['created', 'under-review'].includes(booking.status)) {
-      throw new ApiError(400, 'This load is no longer available');
-    }
+    const normalizedOfferedPrice = offeredPrice != null ? Number(offeredPrice) : null;
+    const interest = {
+      driver: actorType === 'driver' ? actorId : null,
+      supplier: actorType === 'supplier' ? actorId : null,
+      offeredPrice: normalizedOfferedPrice,
+      submittedAt: new Date(),
+    };
 
     if (actorType === 'driver') {
-      const driver = await Driver.findById(actorId);
+      const driver = await Driver.findOne({ _id: actorId, isDeleted: false });
       if (!driver) throw new ApiError(404, 'Driver profile not found');
-
-      // Dedup check — use .equals() for ObjectId comparison
-      if (booking.interestedDrivers.some(e => e.driver && e.driver.equals(actorId))) {
-        throw new ApiError(409, 'You have already expressed interest in this load');
-      }
-
-      booking.interestedDrivers.push({
-        driver: actorId,
-        supplier: null,
-        offeredPrice: offeredPrice != null ? Number(offeredPrice) : null,
-        submittedAt: new Date(),
-      });
     } else if (actorType === 'supplier') {
       const Supplier = (await import('../models/supplier.model.js')).default;
       const supplier = await Supplier.findOne({ _id: actorId, isDeleted: false });
       if (!supplier) throw new ApiError(403, 'Supplier profile not found');
-
-      // Dedup check
-      if (booking.interestedDrivers.some(e => e.supplier && e.supplier.equals(actorId))) {
-        throw new ApiError(409, 'Your company has already expressed interest in this load');
-      }
-
-      booking.interestedDrivers.push({
-        driver: null,
-        supplier: actorId,
-        offeredPrice: offeredPrice != null ? Number(offeredPrice) : null,
-        submittedAt: new Date(),
-      });
     } else {
       throw new ApiError(400, 'Invalid actorType — must be driver or supplier');
     }
 
-    await booking.save();
+    const actorField = actorType === 'driver' ? 'interestedDrivers.driver' : 'interestedDrivers.supplier';
+
+    // Atomic conditional update; only one concurrent claim per actor per load wins.
+    const booking = await Booking.findOneAndUpdate(
+      {
+        _id: bookingId,
+        isDeleted: false,
+        status: { $in: ['created', 'under-review'] },
+        [actorField]: { $ne: actorId },
+      },
+      { $push: { interestedDrivers: interest } },
+      { new: true }
+    );
+
+    if (!booking) {
+      const existing = await Booking.findOne({ _id: bookingId, isDeleted: false });
+      if (!existing) throw new ApiError(404, 'Booking not found');
+
+      if (!['created', 'under-review'].includes(existing.status)) {
+        throw new ApiError(400, 'This load is no longer available');
+      }
+
+      if (actorType === 'driver' && existing.interestedDrivers.some(e => e.driver && e.driver.equals(actorId))) {
+        throw new ApiError(409, 'You have already expressed interest in this load');
+      }
+      if (actorType === 'supplier' && existing.interestedDrivers.some(e => e.supplier && e.supplier.equals(actorId))) {
+        throw new ApiError(409, 'Your company has already expressed interest in this load');
+      }
+
+      throw new ApiError(400, 'This load is no longer available');
+    }
 
     logger.info('Interest expressed:', { bookingId, actorId, actorType });
     return booking;
@@ -2069,36 +2197,72 @@ class BookingService {
   }
 
   static async processPaymentRequest(bookingId, requestId, userId, { action, rejectionReason, utrNumber }) {
-    const booking = await Booking.findOne({ _id: bookingId, isDeleted: false })
-      .populate('driver', 'user name _id');
-    if (!booking) throw new ApiError(404, 'Booking not found');
+    const session = await mongoose.startSession();
+    let request;
+    let notify = null;
+    try {
+      await session.withTransaction(async () => {
+        const targetStatus = action === 'pay' ? 'paid' : 'rejected';
+        const $set = {
+          'paymentRequests.$.status': targetStatus,
+          'paymentRequests.$.processedAt': new Date(),
+          'paymentRequests.$.processedBy': userId,
+        };
+        if (action !== 'pay') $set['paymentRequests.$.rejectionReason'] = rejectionReason;
 
-    const request = booking.paymentRequests.id(requestId);
-    if (!request) throw new ApiError(404, 'Payment request not found');
-    if (request.status !== 'pending') throw new ApiError(400, `Request is already ${request.status}`);
+        // Atomically claim the still-pending payment request.
+        const booking = await Booking.findOneAndUpdate(
+          {
+            _id: bookingId,
+            isDeleted: false,
+            'paymentRequests._id': requestId,
+            'paymentRequests.status': 'pending',
+          },
+          { $set },
+          { new: true, session }
+        );
 
-    request.processedAt = new Date();
-    request.processedBy = userId;
+        if (!booking) {
+          const existing = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session);
+          if (!existing) throw new ApiError(404, 'Booking not found');
 
-    if (action === 'pay') {
-      request.status = 'paid';
-      const { WalletService } = await import('./wallet.service.js');
-      const driver = await Driver.findOne({ user: booking.driver.user });
-      await WalletService.credit(driver._id, {
-        amount: request.amount,
-        type: 'balance',
-        bookingRef: booking.bookingId,
-        note: utrNumber ? `UTR: ${utrNumber}` : 'Payment settled by admin',
-        createdBy: userId,
+          const existingRequest = existing.paymentRequests.id(requestId);
+          if (!existingRequest) throw new ApiError(404, 'Payment request not found');
+          if (existingRequest.status !== 'pending') throw new ApiError(400, `Request is already ${existingRequest.status}`);
+
+          throw new ApiError(400, 'Payment request is no longer pending');
+        }
+
+        request = booking.paymentRequests.id(requestId);
+
+        const driver = await Driver.findById(booking.driver).session(session);
+        if (!driver && action === 'pay') throw new ApiError(404, 'Driver not found');
+
+        if (action === 'pay') {
+          const { WalletService } = await import('./wallet.service.js');
+          // Credit only after the pending claim succeeds; share this transaction.
+          await WalletService.credit(driver._id, {
+            amount: request.amount,
+            type: 'balance',
+            bookingRef: booking.bookingId,
+            note: utrNumber ? `UTR: ${utrNumber}` : 'Payment settled by admin',
+            createdBy: userId,
+          }, session);
+
+          notify = { driverUser: driver.user, type: 'approved', amount: request.amount, ref: utrNumber, reason: undefined };
+        } else {
+          notify = { driverUser: driver?.user, type: 'rejected', amount: request.amount, ref: null, reason: rejectionReason };
+        }
       });
-      NotificationService.notifyPayoutProcessed(booking.driver.user, 'approved', request.amount, utrNumber).catch(() => {});
-    } else {
-      request.status = 'rejected';
-      request.rejectionReason = rejectionReason;
-      NotificationService.notifyPayoutProcessed(booking.driver.user, 'rejected', request.amount, null, rejectionReason).catch(() => {});
+    } finally {
+      await session.endSession();
     }
 
-    await booking.save();
+    if (notify?.driverUser) {
+      const n = notify;
+      NotificationService.notifyPayoutProcessed(n.driverUser, n.type, n.amount, n.ref, n.reason).catch(() => {});
+    }
+
     return request;
   }
 
@@ -2354,7 +2518,7 @@ class BookingService {
 
     const p = (n, total) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
-    return agg.map((r) => ({
+    const rows = agg.map((r) => ({
       _id: r._id,
       name: r.name,
       phone: r.phone || '—',

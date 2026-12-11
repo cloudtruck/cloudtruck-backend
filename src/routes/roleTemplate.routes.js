@@ -3,6 +3,12 @@ import * as roleTemplateController from '../controllers/roleTemplate.controller.
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
+import { validate } from '../middlewares/validation.middleware.js';
+import {
+  createRoleTemplateSchema,
+  updateRoleTemplateSchema,
+  roleTemplateIdParamSchema
+} from '../validators/roleTemplate.validator.js';
 
 const router = express.Router();
 
@@ -22,6 +28,7 @@ router.get(
 router.get(
   '/:id',
   requirePermission('staff', 'manage'),
+  validate(roleTemplateIdParamSchema),
   roleTemplateController.getRoleTemplate
 );
 
@@ -30,18 +37,21 @@ router.get(
 router.post(
   '/',
   isSuperAdmin,
+  validate(createRoleTemplateSchema),
   roleTemplateController.createRoleTemplate
 );
 
 router.patch(
   '/:id',
   isSuperAdmin,
+  validate(updateRoleTemplateSchema),
   roleTemplateController.updateRoleTemplate
 );
 
 router.delete(
   '/:id',
   isSuperAdmin,
+  validate(roleTemplateIdParamSchema),
   roleTemplateController.deleteRoleTemplate
 );
 

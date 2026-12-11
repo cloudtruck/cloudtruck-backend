@@ -407,3 +407,19 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 #### Added
 
 - `test/booking.awardedIndent.spec.js`: an unaffiliated driver reads an open indent's documents (200), and is denied on an awarded indent (403).
+
+### 2026-12-11 — Staff permission sync and session restore on reload
+
+#### Added
+
+- `grantTemplatePermissionsToStaff` in `src/utils/staffPermissions.js`: adds a role template's permissions to every non-deleted staff member on that template. It only adds, so manually assigned permissions are kept, and running it again changes nothing.
+- `src/scripts/backfill-staff-template-permissions.js` and `npm run backfill:staff-permissions`: one-off repair of existing staff records. It also lists active staff who have no role template.
+- `refreshLimiter`: a separate limit for `/auth/refresh-token` that counts only failed refreshes.
+- Tests: `test/staffPermissions.templateSync.spec.js`, plus a refresh-returns-user case in `test/auth.cookieScope.spec.js`.
+
+#### Fixed
+
+- Existing staff got 403 on master data. `seed-role-templates.js` updated the templates but never copied the changes to staff; it now calls the new helper for every template.
+- Admin logged out on page reload. The refresh response now includes the user profile (no password), as login does.
+- `seed-fresh.js` and `seed-organization.js` gave templates fewer permissions than `seed-role-templates.js`; all three now share the same baseline (`dashboard.view`, `notification.read`, `supplier.read`, `master-data.read`, `booking.read`).
+- Every admin reload counted against the login limit (5 per 5 minutes), so the 6th reload got a 429. `/auth/refresh-token` now uses `refreshLimiter` instead of `authLimiter`.

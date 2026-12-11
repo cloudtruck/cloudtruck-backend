@@ -174,12 +174,26 @@ const seedRoleTemplates = async () => {
   const permissionMap = {};
   allPermissions.forEach(p => { permissionMap[p.key] = p._id; });
 
+  // Baseline permissions required by every role template.
+  const baselinePermissions = [
+    'dashboard.view',
+    'notification.read',
+    'supplier.read',
+    'master-data.read',
+    'booking.read',
+  ];
+
+  const withBaseline = (keys) =>
+    Array.from(new Set([...keys, ...baselinePermissions]))
+      .map(key => permissionMap[key])
+      .filter(Boolean);
+
   const roleTemplates = [
     {
       templateName: 'Operations Manager',
       description: 'Full control over bookings, drivers, and vehicles',
       category: 'operations',
-      permissions: [
+      permissions: withBaseline([
         'booking.create',
         'booking.read',
         'booking.update.driver',
@@ -190,13 +204,13 @@ const seedRoleTemplates = async () => {
         'vehicle.read',
         'organization.read',
         'master-data.read',
-      ].map(key => permissionMap[key]).filter(Boolean),
+      ]),
     },
     {
       templateName: 'Finance User',
       description: 'Manage payments, pricing, and financial operations',
       category: 'finance',
-      permissions: [
+      permissions: withBaseline([
         'booking.read',
         'booking.update.price',
         'booking.update.paymentStatus',
@@ -207,13 +221,13 @@ const seedRoleTemplates = async () => {
         'payment.approve',
         'organization.read',
         'account.read',
-      ].map(key => permissionMap[key]).filter(Boolean),
+      ]),
     },
     {
       templateName: 'Customer Support',
       description: 'Handle customer queries and basic booking operations',
       category: 'support',
-      permissions: [
+      permissions: withBaseline([
         'booking.create',
         'booking.read',
         'customer.read',
@@ -221,7 +235,7 @@ const seedRoleTemplates = async () => {
         'reports.read',
         'organization.read',
         'master-data.read',
-      ].map(key => permissionMap[key]).filter(Boolean),
+      ]),
     },
   ];
 

@@ -13,6 +13,8 @@ import cloudinary from '../config/cloudinary.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
+import { assertBookingReadable } from '../utils/bookingAccess.js';
+import { escapeRegex } from '../utils/escapeRegex.js';
 import mongoose from 'mongoose';
 import { randomUUID } from 'crypto';
 
@@ -446,11 +448,11 @@ export const getUnloadingTrucks = asyncHandler(async (req, res) => {
     isDeleted: false,
     status: { $in: ['reached-destination', 'unloading', 'delivered'] },
     vehicle: { $ne: null },
-    'drop.city': new RegExp(dropCity.trim(), 'i'),
+    'drop.city': new RegExp(escapeRegex(dropCity.trim()), 'i'),
   };
 
   if (truckType) {
-    query.truckTypeNeeded = new RegExp(truckType.trim(), 'i');
+    query.truckTypeNeeded = new RegExp(escapeRegex(truckType.trim()), 'i');
   }
 
   const bookings = await Booking.find(query)
@@ -751,6 +753,9 @@ export const generateLR = asyncHandler(async (req, res) => {
 
   if (!booking) throw new ApiError(404, 'Booking not found');
 
+  // Enforce readability/ownership before returning or generating an LR.
+  await assertBookingReadable(req.user, booking);
+
   // Return cached URL if already generated
   if (booking.lrPdf?.url) {
     return res.status(200).json(
@@ -804,6 +809,9 @@ export const downloadLR = asyncHandler(async (req, res) => {
     .lean();
 
   if (!booking) throw new ApiError(404, 'Booking not found');
+
+  // Enforce readability/ownership before returning or generating an LR.
+  await assertBookingReadable(req.user, booking);
 
   const orgSettings = await OrganizationSettings.getInstance();
   const pdfBuffer = await PDFService.generateLoadingMemo(booking, orgSettings);
@@ -925,7 +933,7 @@ export const requestPayment = asyncHandler(async (req, res) => {
 export const processPaymentRequest = asyncHandler(async (req, res) => {
   const { id, requestId } = req.params;
   const action = req.path.endsWith('/pay') ? 'pay' : 'reject';
-  const request = await BookingService.processPaymentRequest(id, requestId, req.user._id, { action, ...req.body });
+  const request = await BookingService.processPaymentRequest(id, requestId, req.user._id, { ...req.body, action });
   return res.status(200).json(new ApiResponse(200, request, action === 'pay' ? 'Payment marked as paid' : 'Request rejected'));
 });
 

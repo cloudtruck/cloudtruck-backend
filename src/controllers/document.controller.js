@@ -47,7 +47,7 @@ export const getDocumentById = asyncHandler(async (req, res) => {
 export const deleteDocument = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  await DocumentService.deleteDocument(id, req.user._id);
+  await DocumentService.deleteDocument(id, req.user._id, req.user.role);
 
   return res.status(200).json(new ApiResponse(200, null, 'Document deleted successfully'));
 });
@@ -86,7 +86,7 @@ export const uploadLR = asyncHandler(async (req, res) => {
  */
 export const deleteLR = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
-  await DocumentService.deleteLR(bookingId, req.user._id);
+  await DocumentService.deleteLR(bookingId, req.user._id, req.user.role);
   return res.status(200).json(new ApiResponse(200, null, 'LR deleted successfully'));
 });
 
@@ -124,7 +124,7 @@ export const uploadOtherDocuments = asyncHandler(async (req, res) => {
 export const getBookingDocuments = asyncHandler(async (req, res) => {
   const { bookingId } = req.params;
 
-  const documents = await DocumentService.getBookingDocuments(bookingId);
+  const documents = await DocumentService.getBookingDocuments(bookingId, req.user._id, req.user.role);
 
   return res.status(200).json(new ApiResponse(200, documents, 'Booking documents retrieved successfully'));
 });
@@ -180,7 +180,7 @@ export const getSignedUrl = asyncHandler(async (req, res) => {
   const { cloudinaryId } = req.params;
   const { expiresIn } = req.query;
 
-  const url = await DocumentService.getSignedUrl(cloudinaryId, expiresIn ? parseInt(expiresIn) : 3600);
+  const url = await DocumentService.getSignedUrl(cloudinaryId, expiresIn ? parseInt(expiresIn) : 3600, req.user);
 
   return res.status(200).json(new ApiResponse(200, { url }, 'Signed URL generated successfully'));
 });

@@ -3,7 +3,12 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import DeleteRequest from '../models/deleteRequest.model.js';
+import User from '../models/user.model.js';
+import RefreshToken from '../models/refreshToken.model.js';
 import logger from '../utils/logger.js';
+import { staffHasPermission } from '../utils/staffPermissions.js';
+
+const SUPER_ADMIN_ONLY_RESOURCES = ['staff', 'branch', 'account'];
 
 // @desc    List pending delete requests (for approvers)
 // @route   GET /api/v1/delete-requests
@@ -70,6 +75,30 @@ export const approveDeleteRequest = asyncHandler(async (req, res) => {
     throw new ApiError(400, `Request is already ${deleteRequest.status}`);
   }
 
+  // Nobody may approve their own delete request.
+  if (deleteRequest.requestedBy.toString() === req.user._id.toString()) {
+    throw new ApiError(403, 'You cannot approve your own delete request');
+  }
+
+  const isSuperAdmin = req.user.role === 'super-admin';
+
+  // Sensitive resources may only be approved by a super-admin.
+  if (SUPER_ADMIN_ONLY_RESOURCES.includes(deleteRequest.resource) && !isSuperAdmin) {
+    throw new ApiError(
+      403,
+      `Only a super-admin can approve deletion of a ${deleteRequest.resource} record`
+    );
+  }
+
+  // Other approvers must hold the delete permission on the resource
+  // (a `manage` permission on that resource satisfies it).
+  if (!isSuperAdmin && !(await staffHasPermission(req.user._id, deleteRequest.resource, 'delete'))) {
+    throw new ApiError(
+      403,
+      `Access denied - Missing permission: delete on ${deleteRequest.resource}`
+    );
+  }
+
   // Load the model dynamically and find the document
   let Model;
   try {
@@ -90,6 +119,23 @@ export const approveDeleteRequest = asyncHandler(async (req, res) => {
 
   // Execute soft delete
   await document.softDelete(req.user._id);
+
+  // Deleting a Staff record through approval must also lock out the linked
+  // account and revoke its sessions, mirroring StaffService.deleteStaff.
+  if (deleteRequest.resourceModel === 'Staff' && document.user) {
+    await User.findByIdAndUpdate(document.user, {
+      $set: {
+        status: 'inactive',
+        isDeleted: true,
+        deletedAt: new Date(),
+        deletedBy: req.user._id
+      }
+    });
+    await RefreshToken.updateMany(
+      { user: document.user, isRevoked: false },
+      { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'staff_deleted' } }
+    );
+  }
 
   // Mark request as approved
   deleteRequest.status = 'approved';

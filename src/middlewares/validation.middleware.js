@@ -1,5 +1,6 @@
 import { ZodError } from 'zod';
 import ApiError from '../utils/ApiError.js';
+import logger from '../utils/logger.js';
 
 /**
  * Middleware to validate request data using Zod schemas
@@ -24,14 +25,19 @@ export const validate = (schema) => {
       next();
     } catch (error) {
       if (error instanceof ZodError) {
+        const issues = error.issues || error.errors || [];
         // Format Zod errors
-        const errors = error.errors.map((err) => ({
-          field: err.path.join('.'),
+        const errors = issues.map((err) => ({
+          field: Array.isArray(err.path) ? err.path.join('.') : '',
           message: err.message
         }));
 
-        console.log('[validate] Validation failed. Body received:', JSON.stringify(req.body));
-        console.log('[validate] Errors:', JSON.stringify(errors));
+        logger.warn('Request validation failed', {
+          path: req.originalUrl,
+          method: req.method,
+          fields: errors.map((entry) => entry.field).filter(Boolean),
+          messages: errors.map((entry) => entry.message)
+        });
         return next(new ApiError(400, 'Validation failed', errors));
       }
       next(error);

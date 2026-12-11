@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { paginationPlugin } from '../utils/plugins/pagination.plugin.js';
+import { regexContains } from '../utils/escapeRegex.js';
 
 const addressSchema = new mongoose.Schema({
   street: String,
@@ -45,6 +46,10 @@ const customerSchema = new mongoose.Schema({
     currency: { type: String, default: 'INR' },
     utilized: { type: Number, default: 0 }
   },
+
+  // Amount owed to the organization. Adjusted atomically ($inc) on payment
+  // settlement and refund reversal in PaymentService.
+  outstandingAmount: { type: Number, default: 0 },
   
   // Payment Terms
   paymentTerms: {
@@ -159,13 +164,14 @@ customerSchema.statics.findVerified = function() {
 
 // Search customers
 customerSchema.statics.search = function(searchTerm) {
+  const pattern = regexContains(searchTerm);
   return this.find({
     isDeleted: false,
     $or: [
-      { companyName: { $regex: searchTerm, $options: 'i' } },
-      { gst: { $regex: searchTerm, $options: 'i' } },
-      { 'contactPerson.name': { $regex: searchTerm, $options: 'i' } },
-      { 'contactPerson.phone': { $regex: searchTerm, $options: 'i' } }
+      { companyName: pattern },
+      { gst: pattern },
+      { 'contactPerson.name': pattern },
+      { 'contactPerson.phone': pattern }
     ]
   });
 };

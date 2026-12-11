@@ -16,7 +16,14 @@ import {
   getBookingHistoryQuerySchema,
   addBankAccountSchema,
   updateBankAccountSchema,
-  bankAccountIdParamSchema
+  bankAccountIdParamSchema,
+  myLocationIdParamSchema,
+  locationIdParamSchema,
+  addMyLocationSchema,
+  addCustomerLocationSchema,
+  addCustomerChargeSchema,
+  chargeIdParamSchema,
+  addCustomerCommentSchema
 } from '../validators/customer.validator.js';
 
 const router = express.Router();
@@ -30,8 +37,8 @@ router.patch('/my-gst', verifyJWT, checkRole('customer'), validate(updateMyGstSc
 
 // Customer self-service address book
 router.get('/my-locations', verifyJWT, checkRole('customer'), customerController.getMyLocations);
-router.post('/my-locations', verifyJWT, checkRole('customer'), customerController.addMyLocation);
-router.delete('/my-locations/:locId', verifyJWT, checkRole('customer'), customerController.removeMyLocation);
+router.post('/my-locations', verifyJWT, checkRole('customer'), validate(addMyLocationSchema), customerController.addMyLocation);
+router.delete('/my-locations/:locId', verifyJWT, checkRole('customer'), validate(myLocationIdParamSchema), customerController.removeMyLocation);
 
 // Customer bank account routes
 router.get('/my-bank-accounts', verifyJWT, checkRole('customer'), customerController.getMyBankAccounts);
@@ -45,16 +52,16 @@ router.get('/deposit-bank-details', verifyJWT, checkRole('customer', 'staff', 'i
 router.get('/', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(getCustomersQuerySchema), customerController.getAllCustomers);
 
 // Sub-resource routes — must come BEFORE /:id to avoid path collisions
-router.post('/:id/locations', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'create'), customerController.addLocation);
-router.delete('/:id/locations/:locId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'delete'), customerController.removeLocation);
-router.post('/:id/charges', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'create'), customerController.addCharge);
-router.delete('/:id/charges/:chargeId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'delete'), customerController.removeCharge);
-router.post('/:id/comments', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'create'), customerController.addComment);
-router.get('/:id/comments', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), customerController.getComments);
+router.post('/:id/locations', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'create'), validate(addCustomerLocationSchema), customerController.addLocation);
+router.delete('/:id/locations/:locId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'delete'), validate(locationIdParamSchema), customerController.removeLocation);
+router.post('/:id/charges', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'create'), validate(addCustomerChargeSchema), customerController.addCharge);
+router.delete('/:id/charges/:chargeId', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'delete'), validate(chargeIdParamSchema), customerController.removeCharge);
+router.post('/:id/comments', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'create'), validate(addCustomerCommentSchema), customerController.addComment);
+router.get('/:id/comments', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), customerController.getComments);
 
 router.get('/:id', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), customerController.getCustomerById);
 router.get('/:id/dashboard', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), customerController.getDashboardStats);
-router.get('/:id/bookings', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(getBookingHistoryQuerySchema), customerController.getBookingHistory);
+router.get('/:id/bookings', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'read'), validate(customerIdParamSchema), validate(getBookingHistoryQuerySchema), customerController.getBookingHistory);
 
 // Staff/Admin routes - update
 router.patch('/:id', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('customer', 'update'), validate(updateCustomerSchema), customerController.updateCustomer);

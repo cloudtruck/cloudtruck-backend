@@ -7,6 +7,7 @@ import Booking from '../models/booking.model.js';
 import AuditLog from '../models/auditLog.model.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
+import { regexContains } from '../utils/escapeRegex.js';
 import cloudinary from '../config/cloudinary.js';
 
 class SupplierService {
@@ -36,42 +37,53 @@ class SupplierService {
     if (supplierType === 'company') {
       // Check phone not already in use
       const normalizedPhone = normalizePhone(phone);
-      const existingUser = await User.findOne({ phone: normalizedPhone, role: 'supplier', isDeleted: false });
-      if (existingUser) {
-        throw new ApiError(409, 'Phone number already registered');
-      }
+      const session = await mongoose.startSession();
+      let supplier;
 
-      let user;
       try {
-        user = await User.create({
-          phone: normalizedPhone,
-          email,
-          role: 'supplier',
-          status: 'pending-verification',
-          createdBy: actorId,
-        });
-      } catch (err) {
-        if (err?.code === 11000) {
-          throw new ApiError(409, 'Phone number already registered');
-        }
-        throw err;
-      }
+        await session.withTransaction(async () => {
+          const existingUser = await User.findOne({ phone: normalizedPhone, role: 'supplier', isDeleted: false }).session(session);
+          if (existingUser) {
+            throw new ApiError(409, 'Phone number already registered');
+          }
 
-      const supplier = await Supplier.create({
-        supplierType: 'company',
-        user: user._id,
-        displayName,
-        companyName,
-        gstin,
-        companyRegistrationNumber,
-        panNumber,
-        aadharNumber,
-        phone,
-        email,
-        city,
-        bankDetails,
-        createdBy: actorId,
-      });
+          let user;
+          try {
+            const [createdUser] = await User.create([{
+              phone: normalizedPhone,
+              email,
+              role: 'supplier',
+              status: 'pending-verification',
+              createdBy: actorId,
+            }], { session });
+            user = createdUser;
+          } catch (err) {
+            if (err?.code === 11000) {
+              throw new ApiError(409, 'Phone number already registered');
+            }
+            throw err;
+          }
+
+          const [createdSupplier] = await Supplier.create([{
+            supplierType: 'company',
+            user: user._id,
+            displayName,
+            companyName,
+            gstin,
+            companyRegistrationNumber,
+            panNumber,
+            aadharNumber,
+            phone,
+            email,
+            city,
+            bankDetails,
+            createdBy: actorId,
+          }], { session });
+          supplier = createdSupplier;
+        });
+      } finally {
+        await session.endSession();
+      }
 
       await AuditLog.create({
         action: 'supplier.created',
@@ -85,41 +97,52 @@ class SupplierService {
     }
 
     // Individual supplier — links to existing Driver
-    const driver = await Driver.findById(driverId);
-    if (!driver || driver.isDeleted) {
-      throw new ApiError(404, 'Driver not found');
+    const session = await mongoose.startSession();
+    let supplier;
+
+    try {
+      await session.withTransaction(async () => {
+        const driver = await Driver.findById(driverId).session(session);
+        if (!driver || driver.isDeleted) {
+          throw new ApiError(404, 'Driver not found');
+        }
+        if (driver.supplierOwner) {
+          throw new ApiError(409, 'Driver is already linked to a supplier');
+        }
+
+        const existingSupplier = await Supplier.findOne({ driver: driverId, isDeleted: false }).session(session);
+        if (existingSupplier) {
+          throw new ApiError(409, 'A supplier record already exists for this driver');
+        }
+
+        const [createdSupplier] = await Supplier.create([{
+          supplierType: 'individual',
+          driver: driverId,
+          displayName,
+          phone,
+          email,
+          city,
+          bankDetails,
+          createdBy: actorId,
+        }], { session });
+        supplier = createdSupplier;
+
+        // Link driver back to this supplier record
+        await Driver.findByIdAndUpdate(driverId, {
+          supplierOwner: supplier._id,
+          driverRole: 'individual',
+        }, { session });
+
+        // Set supplierOwner on all vehicles owned by this driver
+        await Vehicle.updateMany(
+          { owner: driverId, isDeleted: false },
+          { supplierOwner: supplier._id },
+          { session }
+        );
+      });
+    } finally {
+      await session.endSession();
     }
-    if (driver.supplierOwner) {
-      throw new ApiError(409, 'Driver is already linked to a supplier');
-    }
-
-    const existingSupplier = await Supplier.findOne({ driver: driverId, isDeleted: false });
-    if (existingSupplier) {
-      throw new ApiError(409, 'A supplier record already exists for this driver');
-    }
-
-    const supplier = await Supplier.create({
-      supplierType: 'individual',
-      driver: driverId,
-      displayName,
-      phone,
-      email,
-      city,
-      bankDetails,
-      createdBy: actorId,
-    });
-
-    // Link driver back to this supplier record
-    await Driver.findByIdAndUpdate(driverId, {
-      supplierOwner: supplier._id,
-      driverRole: 'individual',
-    });
-
-    // Set supplierOwner on all vehicles owned by this driver
-    await Vehicle.updateMany(
-      { owner: driverId, isDeleted: false },
-      { supplierOwner: supplier._id }
-    );
 
     await AuditLog.create({
       action: 'supplier.created',
@@ -167,11 +190,11 @@ class SupplierService {
 
     if (supplierType)       query.supplierType = supplierType;
     if (verificationStatus) query.verificationStatus = verificationStatus;
-    if (city)               query.city = new RegExp(city, 'i');
+    if (city)               query.city = regexContains(city);
     if (isBlacklisted !== undefined) query.isBlacklisted = isBlacklisted === 'true' || isBlacklisted === true;
 
     if (search) {
-      const regex = new RegExp(search, 'i');
+      const regex = regexContains(search);
       query.$or = [
         { displayName: regex },
         { companyName: regex },

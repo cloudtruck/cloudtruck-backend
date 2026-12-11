@@ -100,6 +100,13 @@ const PERMISSIONS = [
   { key: 'eway-bill.cancel',       name: 'Cancel E-way Bill',             resource: 'eway-bill', action: 'cancel' },
   { key: 'eway-bill.manage',       name: 'Full E-way Bill Management',    resource: 'eway-bill', action: 'manage' },
 
+  // Wallet / Payout
+  { key: 'payout.approve', name: 'Approve Driver Payouts', description: 'Approve or reject driver payout requests and view the payout queue', resource: 'payout', action: 'approve' },
+  { key: 'wallet.credit',  name: 'Credit Driver Wallet',   description: 'Credit driver wallets and view driver wallet balances', resource: 'wallet', action: 'credit' },
+
+  // Audit
+  { key: 'audit.read',     name: 'View Audit Logs',        description: 'Read audit logs, entity histories and activity statistics', resource: 'audit', action: 'read' },
+
   // Tracking
   { key: 'tracking.read',   name: 'View Tracking',            resource: 'tracking', action: 'read' },
   { key: 'tracking.create', name: 'Create Tracking Update',   resource: 'tracking', action: 'create' },
@@ -121,6 +128,16 @@ const PERMISSIONS = [
   { key: 'master-data.update',   name: 'Update Master Data',          resource: 'master-data',  action: 'update' },
   { key: 'master-data.delete',   name: 'Delete Master Data',          resource: 'master-data',  action: 'delete' },
   { key: 'master-data.manage',   name: 'Full Master Data Management', resource: 'master-data',  action: 'manage' },
+
+  // Supplier
+  { key: 'supplier.create', name: 'Create Supplier',          resource: 'supplier', action: 'create' },
+  { key: 'supplier.read',   name: 'View Supplier',            resource: 'supplier', action: 'read' },
+  { key: 'supplier.update', name: 'Update Supplier',          resource: 'supplier', action: 'update' },
+  { key: 'supplier.delete', name: 'Delete Supplier',          resource: 'supplier', action: 'delete' },
+  { key: 'supplier.approve',name: 'Approve Supplier',         resource: 'supplier', action: 'approve' },
+  { key: 'supplier.reject', name: 'Reject Supplier',          resource: 'supplier', action: 'reject' },
+  { key: 'supplier.block',  name: 'Block/Unblock Supplier',   resource: 'supplier', action: 'block' },
+  { key: 'supplier.manage', name: 'Full Supplier Management', resource: 'supplier', action: 'manage' },
 
   // Reports / Dashboard
   { key: 'reports.read',    name: 'View Reports',    resource: 'reports',   action: 'read' },
@@ -175,6 +192,7 @@ const ROLE_TEMPLATES = [
       'document.read', 'document.create', 'document.delete',
       'dashboard.view', 'reports.read', 'reports.export',
       'notification.read',
+      'supplier.manage',
     ],
   },
   {
@@ -251,6 +269,7 @@ const ROLE_TEMPLATES = [
       'dashboard.view',
       'document.read', 'document.create',
       'notification.read',
+      'payout.approve', 'wallet.credit',
     ],
   },
   {
@@ -328,6 +347,7 @@ const ROLE_TEMPLATES = [
       'dashboard.view',
       'document.read', 'document.create', 'document.delete',
       'notification.read', 'notification.send',
+      'supplier.manage',
     ],
   },
   {
@@ -377,11 +397,28 @@ const ROLE_TEMPLATES = [
       'master-data.manage',
       'reports.read', 'reports.export',
       'dashboard.view',
+      'audit.read',
       'document.read', 'document.create', 'document.delete',
       'notification.read', 'notification.send',
+      'supplier.manage',
     ],
   },
 ];
+
+// Baseline permissions required by every role template, mirroring seed-role-templates.js.
+const BASELINE_PERMISSIONS = [
+  'dashboard.view',
+  'notification.read',
+  'supplier.read',
+  'master-data.read',
+  'booking.read',
+];
+
+for (const t of ROLE_TEMPLATES) {
+  for (const perm of BASELINE_PERMISSIONS) {
+    if (!t.permissions.includes(perm)) t.permissions.push(perm);
+  }
+}
 
 async function seedRoleTemplates() {
   section('2 / 6  —  Role Templates');

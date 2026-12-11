@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { paginationPlugin } from '../utils/plugins/pagination.plugin.js';
+import { regexContains } from '../utils/escapeRegex.js';
 
 // Reusable address schema for pickup and drop locations
 const addressSchema = new mongoose.Schema({
@@ -205,8 +206,8 @@ routeSchema.statics.findByCustomer = function(customerId, options = {}) {
 // Find routes between cities
 routeSchema.statics.findBetweenCities = function(pickupCity, dropCity) {
   return this.find({
-    'pickup.city': { $regex: new RegExp(pickupCity, 'i') },
-    'drop.city': { $regex: new RegExp(dropCity, 'i') },
+    'pickup.city': { $regex: regexContains(pickupCity) },
+    'drop.city': { $regex: regexContains(dropCity) },
     isDeleted: false,
     isActive: true
   }).sort({ usageCount: -1 });
@@ -214,15 +215,16 @@ routeSchema.statics.findBetweenCities = function(pickupCity, dropCity) {
 
 // Search routes
 routeSchema.statics.search = function(customerId, searchTerm) {
+  const pattern = regexContains(searchTerm);
   return this.find({
     customer: customerId,
     isDeleted: false,
     $or: [
-      { name: { $regex: searchTerm, $options: 'i' } },
-      { description: { $regex: searchTerm, $options: 'i' } },
-      { 'pickup.city': { $regex: searchTerm, $options: 'i' } },
-      { 'drop.city': { $regex: searchTerm, $options: 'i' } },
-      { tags: { $in: [new RegExp(searchTerm, 'i')] } }
+      { name: pattern },
+      { description: pattern },
+      { 'pickup.city': pattern },
+      { 'drop.city': pattern },
+      { tags: { $in: [pattern] } }
     ]
   });
 };

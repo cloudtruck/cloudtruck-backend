@@ -8,6 +8,7 @@ import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
 import RoleTemplate from '../models/roleTemplate.model.js';
 import Permission from '../models/permission.model.js';
+import { grantTemplatePermissionsToStaff } from '../utils/staffPermissions.js';
 
 dotenv.config();
 
@@ -314,6 +315,7 @@ const baseRoleTemplates = [
       'master-data.manage',
       'reports.read', 'reports.export',
       'dashboard.view',
+      'audit.read',
       'document.read', 'document.create', 'document.delete',
       'notification.read', 'notification.send',
       // Supplier
@@ -391,10 +393,18 @@ const baseRoleTemplates = [
   }
 ];
 
-// Every role template gets supplier.read (self-service access) unless already present.
+// Baseline permissions required by every role template (dashboard, notifications, supplier self-service, master data, bookings).
+const BASELINE_PERMISSIONS = [
+  'dashboard.view',
+  'notification.read',
+  'supplier.read',
+  'master-data.read',
+  'booking.read',
+];
+
 export const roleTemplates = baseRoleTemplates.map((template) => ({
   ...template,
-  permissions: Array.from(new Set([...template.permissions, 'supplier.read'])),
+  permissions: Array.from(new Set([...template.permissions, ...BASELINE_PERMISSIONS])),
 }));
 
 const seedRoleTemplates = async () => {
@@ -446,18 +456,22 @@ const seedRoleTemplates = async () => {
       
       if (existing) {
         // Update existing template
-        await RoleTemplate.findOneAndUpdate(
+        const updatedTemplate = await RoleTemplate.findOneAndUpdate(
           { templateName: template.templateName, isDeleted: false },
           { $set: { ...templateData, isDeleted: false } },
           { new: true }
         );
         updated++;
         console.log(`   🔄 Updated: ${template.templateName} (${permissionIds.length} permissions)`);
+        const staffUpdated = await grantTemplatePermissionsToStaff(updatedTemplate._id, permissionIds);
+        console.log(`      👥 Staff granted new permissions: ${staffUpdated}`);
       } else {
         // Create new template
-        await RoleTemplate.create(templateData);
+        const createdTemplate = await RoleTemplate.create(templateData);
         created++;
         console.log(`   ✨ Created: ${template.templateName} (${permissionIds.length} permissions)`);
+        const staffUpdated = await grantTemplatePermissionsToStaff(createdTemplate._id, permissionIds);
+        console.log(`      👥 Staff granted new permissions: ${staffUpdated}`);
       }
     }
 

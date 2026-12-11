@@ -225,15 +225,31 @@ class DocumentService {
    * Delete document
    * @param {String} documentId - Document ID
    * @param {String} userId - User performing deletion
+   * @param {String} [userRole] - Role of the deleting user (required for the access check)
    * @returns {Promise<void>}
    */
-  static async deleteDocument(documentId, userId) {
+  static async deleteDocument(documentId, userId, userRole) {
     const document = await Document.findById(documentId);
     if (!document) throw new ApiError(404, 'Document not found');
 
+    // Access: the uploader, or staff with document.delete (super-admin passes).
+    if (userId) {
+      const isUploader = !!document.uploadedBy && String(document.uploadedBy) === String(userId);
+      if (!isUploader) {
+        if (userRole !== 'super-admin') {
+          if (!DocumentService.#STAFF_ROLES.has(userRole)) {
+            throw new ApiError(403, 'Access denied');
+          }
+          if (!(await staffHasPermission(userId, 'document', 'delete'))) {
+            throw new ApiError(403, 'Access denied - Missing permission: delete on document');
+          }
+        }
+      }
+    }
+
     // Delete from Cloudinary
     try {
-      await cloudinary.uploader.destroy(document.cloudinaryId);
+      await cloudinary.uploader.destroy(document.providerId);
     } catch (error) {
       logger.error('Cloudinary delete failed:', error);
       // Continue with database deletion even if Cloudinary fails
@@ -243,9 +259,9 @@ class DocumentService {
     await document.deleteOne();
 
     // Remove ref from booking arrays if this doc belongs to a booking
-    if (document.entityType === 'booking' && document.entityId) {
+    if (document.ownerRef?.kind === 'booking' && document.ownerRef?.item) {
       await Booking.updateOne(
-        { _id: document.entityId },
+        { _id: document.ownerRef.item },
         {
           $pull: {
             'lrDetails.documents': document._id,
@@ -390,8 +406,9 @@ class DocumentService {
    * Delete entire LR for booking — removes all LR documents from Cloudinary + DB and clears lrDetails
    * @param {String} bookingId - Booking ID
    * @param {String} userId - User performing deletion
+   * @param {String} [userRole] - Role of the deleting user (required for the delete access check)
    */
-  static async deleteLR(bookingId, userId) {
+  static async deleteLR(bookingId, userId, userRole) {
     const booking = await Booking.findById(bookingId);
     if (!booking) throw new ApiError(404, 'Booking not found');
 
@@ -400,7 +417,7 @@ class DocumentService {
     // Delete each document from Cloudinary + DB
     for (const docId of docIds) {
       try {
-        await this.deleteDocument(docId.toString(), userId);
+        await this.deleteDocument(docId.toString(), userId, userRole);
       } catch (err) {
         logger.warn('Could not delete LR document during LR delete:', { docId, err: err.message });
       }
@@ -492,10 +509,17 @@ class DocumentService {
 
   /**
    * Get all documents for a booking
+   * Access: booking participation for driver/supplier/customer, or
+   * staff/internal with document.read (see #assertBookingAccess).
    * @param {String} bookingId - Booking ID
+   * @param {String} userId - Requester user ID
+   * @param {String} userRole - Requester role
    * @returns {Promise<Object>}
    */
-  static async getBookingDocuments(bookingId) {
+  static async getBookingDocuments(bookingId, userId, userRole) {
+    const booking = await DocumentService.#findBooking(bookingId);
+    await this.#assertBookingAccess(booking, userId, userRole);
+
     const documents = await this.getDocumentsByEntity('booking', bookingId);
 
     return {
@@ -657,11 +681,22 @@ class DocumentService {
 
   /**
    * Get download URL with expiry
+   * Access: the document's owner (booking participant / own driver or customer),
+   * or staff with document.read (see #assertEntityAccess).
    * @param {String} cloudinaryId - Cloudinary public ID
    * @param {Number} expiresIn - Expiry in seconds (default 3600)
+   * @param {Object} [user] - Authenticated requester (req.user)
    * @returns {Promise<String>}
    */
-  static async getSignedUrl(cloudinaryId, expiresIn = 3600) {
+  static async getSignedUrl(cloudinaryId, expiresIn = 3600, user = null) {
+    // Resolve the document record for this Cloudinary public id.
+    const document = await Document.findOne({ providerId: cloudinaryId, isDeleted: false });
+    if (!document) throw new ApiError(404, 'Document not found');
+
+    if (user) {
+      await DocumentService.#assertEntityAccess(user, document.ownerRef?.kind, document.ownerRef?.item);
+    }
+
     try {
       const timestamp = Math.floor(Date.now() / 1000) + expiresIn;
       const signature = cloudinary.utils.api_sign_request(

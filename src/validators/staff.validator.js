@@ -70,6 +70,16 @@ export const updateStaffSchema = z.object({
   }),
   body: z.object({
     name: z.string().min(2).optional(),
+    email: z.string().email('Invalid email address').optional(),
+    phone: z.string().optional(),
+    status: z.enum(['active', 'inactive', 'blocked']).optional(),
+    roleTemplate: z
+      .union([
+        z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid role template ID'),
+        z.literal('')
+      ])
+      .nullable()
+      .optional(),
     department: z.enum(['operations', 'support', 'sales', 'finance', 'admin', 'management', 'traffic']).optional(),
     title: z.string().min(2).optional(),
     reportingManager: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),

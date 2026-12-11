@@ -3,6 +3,7 @@ import { verifyJWT } from '../middlewares/auth.middleware.js';
 import { checkRole } from '../middlewares/roleCheck.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import { upload } from '../middlewares/upload.middleware.js';
+import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { requireDeleteApproval } from '../middlewares/requireDeleteApproval.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 import {
@@ -67,7 +68,7 @@ router.get('/',   isStaff, requirePermission('supplier', 'read'), validate(getSu
 router.post('/',  isStaff, requirePermission('supplier', 'create'), validate(createSupplierSchema),    createSupplier);
 
 // ── Document upload (must be before /:id to avoid path collision) ───────────
-router.post('/:id/documents/:docType', isStaff, requirePermission('supplier', 'update'), upload.single('file'), uploadSupplierDocument);
+router.post('/:id/documents/:docType', isStaff, requirePermission('supplier', 'update'), uploadLimiter, upload.single('file'), uploadSupplierDocument);
 
 // ── Parameterised routes ────────────────────────────────────────────────────
 router.get('/:id',    isSupplierOrStaff, requirePermission('supplier', 'read'), getSupplierById);

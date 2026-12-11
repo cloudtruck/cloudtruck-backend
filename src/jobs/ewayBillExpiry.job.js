@@ -14,6 +14,9 @@ import logger from '../utils/logger.js';
  * Sends SMS alerts to customers and notifications to staff
  */
 class EwayBillExpiryJob {
+  // Mutex: prevents overlapping cron runs from double-notifying the same bill
+  static isRunning = false;
+
   /**
    * Initialize and start the cron job
    */
@@ -37,9 +40,26 @@ class EwayBillExpiryJob {
   }
 
   /**
-   * Check for expiring E-way bills and send alerts
+   * Check for expiring E-way bills and send alerts.
+   * Skips the run when another run is already in progress.
    */
   static async checkExpiringBills() {
+    if (this.isRunning) {
+      logger.info('E-way Bill expiry job is already running; skipping overlapping run');
+      return;
+    }
+    this.isRunning = true;
+    try {
+      await this.#processExpiringBills();
+    } finally {
+      this.isRunning = false;
+    }
+  }
+
+  /**
+   * Find expiring bills and process them. Runs only when the mutex is held.
+   */
+  static async #processExpiringBills() {
     try {
       const now = new Date();
       const next24Hours = new Date(now.getTime() + 24 * 60 * 60 * 1000);
@@ -76,10 +96,16 @@ class EwayBillExpiryJob {
 
       logger.info(`Found ${expiringBills.length} E-way bill(s) expiring soon`);
 
+      // Fetch operations staff once, before the loop (avoids N+1 queries)
+      const operationsStaff = await Staff.find({
+        department: 'operations',
+        isDeleted: false
+      }).select('user');
+
       // Process each expiring bill
       for (const bill of expiringBills) {
         try {
-          await this.sendExpiryAlert(bill);
+          await this.sendExpiryAlert(bill, operationsStaff);
         } catch (error) {
           logger.error(`Error sending alert for E-way bill ${bill.ewayBillNumber}:`, error);
           // Continue with other bills even if one fails
@@ -96,8 +122,25 @@ class EwayBillExpiryJob {
   /**
    * Send expiry alert for a specific E-way bill
    * @param {Object} bill - E-way bill object (populated)
+   * @param {Array} operationsStaff - Operations staff (fetched once per run)
    */
-  static async sendExpiryAlert(bill) {
+  static async sendExpiryAlert(bill, operationsStaff = []) {
+    // Atomically claim the alert before sending anything: a failed send cannot
+    // repeat the alert and a successful send cannot repeat it.
+    const claimed = await EwayBill.findOneAndUpdate(
+      { _id: bill._id, 'expiryTracking.expiryAlertSent': false },
+      {
+        $set: {
+          'expiryTracking.expiryAlertSent': true,
+          'expiryTracking.expiryNotifiedAt': new Date()
+        }
+      }
+    );
+    if (!claimed) {
+      logger.info(`E-way bill ${bill.ewayBillNumber} expiry alert already marked as sent; skipping`);
+      return;
+    }
+
     try {
       const booking = bill.bookingId;
       const customer = booking?.customer;
@@ -158,11 +201,6 @@ class EwayBillExpiryJob {
       }
 
       // Notify operations team (staff with department = 'operations')
-      const operationsStaff = await Staff.find({
-        department: 'operations',
-        isDeleted: false
-      }).select('user');
-
       for (const staff of operationsStaff) {
         if (staff.user && staff.user.toString() !== createdByStaff?._id?.toString()) {
           await NotificationService.sendNotification({
@@ -181,14 +219,6 @@ class EwayBillExpiryJob {
           });
         }
       }
-
-      // Update the E-way bill to mark alert as sent
-      await EwayBill.findByIdAndUpdate(bill._id, {
-        $set: {
-          'expiryTracking.expiryAlertSent': true,
-          'expiryTracking.expiryNotifiedAt': new Date()
-        }
-      });
 
       logger.info(`Expiry alert completed for E-way bill ${bill.ewayBillNumber}`);
     } catch (error) {

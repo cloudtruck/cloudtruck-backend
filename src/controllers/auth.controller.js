@@ -184,6 +184,22 @@ export const resetPassword = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Consume Password Reset Token
+ * POST /api/v1/auth/reset-password/consume
+ */
+export const consumePasswordReset = asyncHandler(async (req, res) => {
+  const { token, newPassword, deviceInfo } = req.body;
+
+  const result = await AuthService.consumePasswordReset(token, newPassword, deviceInfo);
+
+  setAuthCookies(res, result, result.user?.role);
+
+  return res.status(200).json(
+    new ApiResponse(200, result, 'Password reset successfully')
+  );
+});
+
+/**
  * Verify User Account
  * POST /api/v1/auth/verify/:userId
  */

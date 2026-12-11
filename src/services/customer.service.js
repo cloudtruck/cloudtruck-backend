@@ -7,6 +7,7 @@ import NotificationService from './notification.service.js';
 import GSTVerificationService from './gstVerification.service.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
+import { regexContains } from '../utils/escapeRegex.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -220,17 +221,18 @@ class CustomerService {
     const query = { isDeleted: false };
 
     if (typeof isVerified === 'boolean') query.isVerified = isVerified;
-    if (city) query['address.city'] = new RegExp(city, 'i');
-    if (state) query['address.state'] = new RegExp(state, 'i');
+    if (city) query['address.city'] = regexContains(city);
+    if (state) query['address.state'] = regexContains(state);
     if (paymentTerms) query.paymentTerms = paymentTerms;
     if (minCreditLimit) query.creditLimit = { $gte: minCreditLimit };
     if (accountManager) query.accountManager = accountManager;
 
     // Search by company name or GST
     if (search) {
+      const searchRegex = regexContains(search);
       query.$or = [
-        { companyName: new RegExp(search, 'i') },
-        { gst: new RegExp(search, 'i') }
+        { companyName: searchRegex },
+        { gst: searchRegex }
       ];
     }
 

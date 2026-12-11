@@ -3,6 +3,21 @@ import ApiError from '../utils/ApiError.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import RoleTemplate from '../models/roleTemplate.model.js';
 import Staff from '../models/staff.model.js';
+import Permission from '../models/permission.model.js';
+
+// Every submitted permission id must reference an existing, non-deleted
+// Permission before it is saved on a template or propagated to staff.
+const assertValidPermissionIds = async (permissions) => {
+  if (!permissions?.length) return;
+  const uniquePermissionIds = [...new Set(permissions.map((p) => p.toString()))];
+  const validPermissions = await Permission.find({
+    _id: { $in: uniquePermissionIds },
+    isDeleted: false
+  }).select('_id');
+  if (validPermissions.length !== uniquePermissionIds.length) {
+    throw new ApiError(400, 'One or more invalid permissions');
+  }
+};
 
 // @desc    Get all role templates
 // @route   GET /api/v1/role-templates
@@ -52,7 +67,9 @@ export const getRoleTemplate = asyncHandler(async (req, res) => {
 // @access  Super-admin
 export const createRoleTemplate = asyncHandler(async (req, res) => {
   const { templateName, description, permissions, category, isActive } = req.body;
-  
+
+  await assertValidPermissionIds(permissions);
+
   // Check if template with same name exists
   const existingTemplate = await RoleTemplate.findOne({
     templateName,
@@ -84,7 +101,11 @@ export const createRoleTemplate = asyncHandler(async (req, res) => {
 // @access  Super-admin
 export const updateRoleTemplate = asyncHandler(async (req, res) => {
   const { templateName, description, permissions, category, isActive } = req.body;
-  
+
+  if (permissions !== undefined) {
+    await assertValidPermissionIds(permissions);
+  }
+
   const template = await RoleTemplate.findOne({
     _id: req.params.id,
     isDeleted: false

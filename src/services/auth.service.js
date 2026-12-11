@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import User from '../models/user.model.js';
 import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
@@ -7,6 +8,7 @@ import Permission from '../models/permission.model.js';
 import RefreshToken from '../models/refreshToken.model.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
+import logger from '../utils/logger.js';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
@@ -196,6 +198,24 @@ class AuthService {
    * @param {Object} deviceInfo - Device information
    * @returns {Promise<Object>} User and tokens
    */
+  static assertUserCanAuthenticate(user) {
+    if (!user || user.isDeleted) {
+      throw new ApiError(401, 'Invalid token - User not found');
+    }
+
+    if (user.status === 'blocked') {
+      throw new ApiError(403, 'Account blocked - Please contact support');
+    }
+
+    if (user.status === 'inactive') {
+      throw new ApiError(403, 'Account inactive - Please contact support');
+    }
+
+    if (user.isLocked) {
+      throw new ApiError(403, 'Account locked due to multiple failed login attempts');
+    }
+  }
+
   static async staffLogin(email, password, deviceInfo = {}) {
     // Find user by email
     const user = await User.findOne({
@@ -208,10 +228,7 @@ class AuthService {
       throw new ApiError(401, 'Invalid email or password');
     }
 
-    // Check if account is locked
-    if (user.isLocked) {
-      throw new ApiError(403, 'Account locked. Please try again later.');
-    }
+    this.assertUserCanAuthenticate(user);
 
     // Verify password
     const isPasswordValid = await user.comparePassword(password);
@@ -286,73 +303,82 @@ class AuthService {
       permissions
     } = data;
 
-    // Check if email already exists
-    if (email) {
-      const existingUser = await User.findOne({ email, isDeleted: false });
-      if (existingUser) {
-        throw new ApiError(400, 'Email already registered');
-      }
-    }
-
-    // Check if phone number already exists (Global unique check)
-    if (phone) {
-      const normalizedPhone = normalizePhone(phone);
-      const existingPhoneUser = await User.findOne({ phone: normalizedPhone, isDeleted: false });
-      if (existingPhoneUser) {
-        throw new ApiError(400, `Phone number already registered with role (${existingPhoneUser.role})`);
-      }
-    }
-
     // Validate role
     if (!['staff', 'internal'].includes(role)) {
       throw new ApiError(400, 'Invalid role for staff registration');
     }
 
-    // Verify reporting manager if provided
-    if (reportingManager) {
-      const manager = await Staff.findById(reportingManager);
-      if (!manager || manager.isDeleted) {
-        throw new ApiError(404, 'Reporting manager not found');
-      }
-    }
+    const session = await mongoose.startSession();
+    let userObject;
 
-    // Verify permissions if provided
-    if (permissions && permissions.length > 0) {
-      const validPermissions = await Permission.find({
-        _id: { $in: permissions },
-        isDeleted: false
+    try {
+      await session.withTransaction(async () => {
+        // Check if email already exists
+        if (email) {
+          const existingUser = await User.findOne({ email, isDeleted: false }).session(session);
+          if (existingUser) {
+            throw new ApiError(400, 'Email already registered');
+          }
+        }
+
+        // Check if phone number already exists (Global unique check)
+        if (phone) {
+          const normalizedPhone = normalizePhone(phone);
+          const existingPhoneUser = await User.findOne({ phone: normalizedPhone, isDeleted: false }).session(session);
+          if (existingPhoneUser) {
+            throw new ApiError(400, `Phone number already registered with role (${existingPhoneUser.role})`);
+          }
+        }
+
+        // Verify reporting manager if provided
+        if (reportingManager) {
+          const manager = await Staff.findById(reportingManager).session(session);
+          if (!manager || manager.isDeleted) {
+            throw new ApiError(404, 'Reporting manager not found');
+          }
+        }
+
+        // Verify permissions if provided
+        if (permissions && permissions.length > 0) {
+          const validPermissions = await Permission.find({
+            _id: { $in: permissions },
+            isDeleted: false
+          }).session(session);
+          if (validPermissions.length !== permissions.length) {
+            throw new ApiError(400, 'One or more invalid permissions');
+          }
+        }
+
+        // Create user
+        const [user] = await User.create([{
+          email,
+          phone,
+          password,
+          role,
+          status: 'active',
+          createdBy
+        }], { session });
+
+        // Create staff profile
+        await Staff.create([{
+          user: user._id,
+          name,
+          department,
+          title,
+          reportingManager,
+          workingHours,
+          permissions: permissions || [],
+          isActive: true,
+          createdBy
+        }], { session });
+
+        // Remove sensitive data
+        userObject = user.toObject();
+        delete userObject.password;
       });
-      if (validPermissions.length !== permissions.length) {
-        throw new ApiError(400, 'One or more invalid permissions');
-      }
+    } finally {
+      await session.endSession();
     }
-
-    // Create user
-    const user = await User.create({
-      email,
-      phone,
-      password,
-      role,
-      status: 'active',
-      createdBy
-    });
-
-    // Create staff profile
-    await Staff.create({
-      user: user._id,
-      name,
-      department,
-      title,
-      reportingManager,
-      workingHours,
-      permissions: permissions || [],
-      isActive: true,
-      createdBy
-    });
-
-    // Remove sensitive data
-    const userObject = user.toObject();
-    delete userObject.password;
 
     return userObject;
   }
@@ -377,36 +403,50 @@ class AuthService {
         .update(refreshToken)
         .digest('hex');
 
-      // Find refresh token in database
-      const storedToken = await RefreshToken.findOne({
-        user: decoded._id,
-        tokenHash
-      }).select('+tokenHash');
+      // Atomically claim the refresh token so it cannot be rotated twice.
+      const storedToken = await RefreshToken.findOneAndUpdate(
+        {
+          user: decoded._id,
+          tokenHash,
+          isRevoked: false,
+          expiresAt: { $gt: new Date() },
+          revokedReason: { $ne: 'password_reset_pending' }
+        },
+        {
+          $set: {
+            isRevoked: true,
+            revokedAt: new Date(),
+            revokedReason: 'token_refresh_rotation',
+            lastUsedAt: new Date()
+          }
+        },
+        { new: false }
+      );
 
       if (!storedToken) {
+        const existingToken = await RefreshToken.findOne({ user: decoded._id, tokenHash }).select('+tokenHash');
+
+        if (!existingToken) {
+          throw new ApiError(401, 'Invalid refresh token');
+        }
+
+        // REUSE DETECTION: If token is already revoked, it might be a stolen token being reused
+        if (existingToken.isRevoked) {
+          // Revoke ALL tokens for this user as a security measure
+          await this.logoutAllDevices(decoded._id);
+          throw new ApiError(401, 'Refresh token has been reused. All sessions revoked for security.');
+        }
+
+        if (existingToken.expiresAt < new Date()) {
+          throw new ApiError(401, 'Refresh token expired');
+        }
+
         throw new ApiError(401, 'Invalid refresh token');
-      }
-
-      // REUSE DETECTION: If token is already revoked, it might be a stolen token being reused
-      if (storedToken.isRevoked) {
-        // Revoke ALL tokens for this user as a security measure
-        await this.logoutAllDevices(decoded._id);
-        throw new ApiError(401, 'Refresh token has been reused. All sessions revoked for security.');
-      }
-
-      // Check if token is expired
-      if (storedToken.expiresAt < new Date()) {
-        throw new ApiError(401, 'Refresh token expired');
       }
 
       // Get user
       const user = await User.findById(decoded._id);
-      if (!user || user.isDeleted) {
-        throw new ApiError(401, 'User not found');
-      }
-
-      // ROTATION: Revoke current token and issue a new one
-      await storedToken.revoke('token_refresh_rotation');
+      this.assertUserCanAuthenticate(user);
 
       // Generate new tokens
       const newAccessToken = user.generateAccessToken();
@@ -426,9 +466,12 @@ class AuthService {
         expiresAt: this.getExpiryDate(process.env.REFRESH_TOKEN_EXPIRY || '30d')
       });
 
-      return { 
-        accessToken: newAccessToken, 
-        refreshToken: newRefreshToken 
+      // The admin keeps its access token in memory only, so a page reload restores the
+      // session from this response: return the fresh profile, as login does.
+      return {
+        user: user.toJSON(),
+        accessToken: newAccessToken,
+        refreshToken: newRefreshToken
       };
     } catch (error) {
       if (error.name === 'TokenExpiredError') {
@@ -517,11 +560,16 @@ class AuthService {
   }
 
   /**
-   * Reset Password (for staff who forgot password)
+   * Issue a single-use, time-limited password reset token.
+   * The active password is not changed here.
    * @param {string} email - User email
-   * @returns {Promise<string>} Temporary password
+   * @returns {Promise<Object>} Generic response
    */
   static async resetPassword(email) {
+    const genericResponse = {
+      message: 'If this email exists, password reset instructions have been sent'
+    };
+
     const user = await User.findOne({
       email,
       role: { $in: ['staff', 'internal', 'super-admin'] },
@@ -529,25 +577,146 @@ class AuthService {
     });
 
     if (!user) {
-      // Don't reveal if user exists
-      throw new ApiError(404, 'If this email exists, a reset link has been sent');
+      return genericResponse;
     }
 
-    // Generate temporary password
-    const tempPassword = crypto.randomBytes(8).toString('hex');
+    // Revoke previously issued unused reset tokens for this user.
+    await RefreshToken.updateMany(
+      { user: user._id, isRevoked: false, revokedReason: 'password_reset_pending' },
+      {
+        $set: {
+          isRevoked: true,
+          revokedAt: new Date(),
+          revokedReason: 'password_reset_replaced'
+        }
+      }
+    );
 
-    // Update user password
-    user.password = tempPassword;
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+    await RefreshToken.create({
+      user: user._id,
+      tokenHash,
+      deviceInfo: { model: 'PASSWORD_RESET' },
+      expiresAt,
+      isRevoked: false,
+      revokedReason: 'password_reset_pending'
+    });
+
+    // TODO: Deliver the reset token via email/SMS. Do not log the raw token.
+    logger.info('Password reset token issued', { userId: user._id.toString() });
+
+    return genericResponse;
+  }
+
+  /**
+   * Consume a password reset token: set the new password, revoke every other
+   * session, and mint a fresh one (same shape as staffLogin).
+   * The token is claimed atomically so it can be used exactly once.
+   * @param {string} rawToken - Reset token delivered to the user out-of-band
+   * @param {string} newPassword - New password (plaintext; hashed by User pre-save)
+   * @param {Object} [deviceInfo]
+   * @returns {Promise<Object>} User and tokens
+   */
+  static async consumePasswordReset(rawToken, newPassword, deviceInfo = {}) {
+    if (!rawToken) {
+      throw new ApiError(400, 'Invalid or expired password reset token');
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const now = new Date();
+
+    // Pre-read (unclaimed) to validate the account before burning the token.
+    const pending = await RefreshToken.findOne({
+      tokenHash,
+      isRevoked: false,
+      expiresAt: { $gt: now },
+      revokedReason: 'password_reset_pending'
+    }).select('+tokenHash');
+    if (!pending) {
+      throw new ApiError(400, 'Invalid or expired password reset token');
+    }
+
+    const user = await User.findOne({
+      _id: pending.user,
+      role: { $in: ['staff', 'internal', 'super-admin'] },
+      isDeleted: false
+    }).select('+password');
+    if (!user) {
+      throw new ApiError(400, 'Invalid or expired password reset token');
+    }
+    if (user.status === 'blocked' || user.status === 'inactive') {
+      this.assertUserCanAuthenticate(user);
+    }
+
+    // Atomically claim the token so a replay (or a concurrent consume) loses.
+    const claimed = await RefreshToken.findOneAndUpdate(
+      {
+        _id: pending._id,
+        tokenHash,
+        isRevoked: false,
+        expiresAt: { $gt: now },
+        revokedReason: 'password_reset_pending'
+      },
+      {
+        $set: {
+          isRevoked: true,
+          revokedAt: now,
+          revokedReason: 'password_reset_consumed',
+          lastUsedAt: now
+        }
+      },
+      { new: true }
+    );
+    if (!claimed) {
+      throw new ApiError(400, 'Invalid or expired password reset token');
+    }
+
+    // Setting the password re-hashes via the User pre-save hook.
+    user.password = newPassword;
+    user.lastLogin = new Date();
+    user.sessionMeta = {
+      deviceModel: deviceInfo.deviceModel,
+      lastIp: deviceInfo.ipAddress
+    };
     await user.save();
+    await user.resetLoginAttempts();
 
-    // Revoke all tokens
+    // A password reset revokes every other session (and any other pending
+    // reset tokens issued for this account).
     await this.logoutAllDevices(user._id);
 
-    // Email integration pending — log securely for ops retrieval during early production
-    // TODO: Replace with EmailService.sendPasswordReset(email, tempPassword) once email is configured
-    logger.warn(`[PASSWORD-RESET] Temporary password issued for ${email} — deliver via email service`);
+    const accessToken = user.generateAccessToken();
+    const refreshToken = user.generateRefreshToken();
+    const newTokenHash = crypto
+      .createHash('sha256')
+      .update(refreshToken)
+      .digest('hex');
 
-    return { message: 'Password reset successful. Temporary password has been sent to the registered email.' };
+    await RefreshToken.create({
+      user: user._id,
+      tokenHash: newTokenHash,
+      deviceInfo: {
+        model: deviceInfo.deviceModel,
+        os: deviceInfo.os,
+        appVersion: deviceInfo.appVersion
+      },
+      ipAddress: deviceInfo.ipAddress,
+      expiresAt: this.getExpiryDate(process.env.REFRESH_TOKEN_EXPIRY || '30d')
+    });
+
+    const userObject = user.toObject();
+    delete userObject.password;
+
+    logger.info('Password reset consumed', { userId: user._id.toString() });
+
+    return {
+      user: userObject,
+      accessToken,
+      refreshToken
+    };
   }
 
   /**

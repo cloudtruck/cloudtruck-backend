@@ -23,7 +23,7 @@ describe('requireDeleteApproval applies to internal role like staff', function()
   before(async function() {
     await startTestDB();
     staffAuth = await makeAuthHeaderForRole('staff');
-    internalAuth = await makeAuthHeaderForRole('internal');
+    internalAuth = await makeAuthHeaderForRole('internal', { grantStaffPermissions: true });
     superAdminAuth = await makeAuthHeaderForRole('super-admin');
 
     const settings = await OrganizationSettings.getInstance();

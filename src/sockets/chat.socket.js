@@ -1,30 +1,17 @@
-import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import logger from '../utils/logger.js';
 import ChatService from '../services/chat.service.js';
 import Conversation from '../models/conversation.model.js';
+import { authenticateSocket } from '../utils/socketAuth.js';
+
+const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ''));
 
 /**
  * Chat WebSocket Handler
  * Namespace: /chat
  */
 export default function chatSocketHandler(io) {
-  // Authentication middleware — mirrors notification.socket.js exactly
-  io.use((socket, next) => {
-    const token = socket.handshake.auth.token || socket.handshake.headers['x-auth-token'];
-
-    if (!token) {
-      return next(new Error('Authentication error: Token missing'));
-    }
-
-    try {
-      const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
-      socket.user = decoded;
-      socket.user.id = decoded._id ? decoded._id.toString() : (decoded.id || decoded.userId);
-      next();
-    } catch (err) {
-      return next(new Error('Authentication error: Invalid token'));
-    }
-  });
+  io.use(authenticateSocket);
 
   io.on('connection', (socket) => {
     const userId = socket.user.id;
@@ -37,8 +24,14 @@ export default function chatSocketHandler(io) {
      * Event: conversation:join
      * Payload: { conversationId }
      */
-    socket.on('conversation:join', async ({ conversationId }) => {
+    socket.on('conversation:join', async (payload = {}) => {
       try {
+        const { conversationId } = payload || {};
+
+        if (!isValidObjectId(conversationId)) {
+          return socket.emit('error', { message: 'Invalid conversationId' });
+        }
+
         const conversation = await Conversation.findOne({
           _id: conversationId,
           isDeleted: false,
@@ -50,7 +43,7 @@ export default function chatSocketHandler(io) {
 
         const isStaff = ['staff', 'internal', 'super-admin'].includes(role);
         const isParticipant = isStaff || conversation.participants.some(
-          p => p.toString() === userId
+          (p) => p.toString() === userId
         );
 
         if (!isParticipant) {
@@ -72,8 +65,14 @@ export default function chatSocketHandler(io) {
      * Event: message:send
      * Payload: { conversationId, text, attachments? }
      */
-    socket.on('message:send', async ({ conversationId, text, attachments }) => {
+    socket.on('message:send', async (payload = {}) => {
       try {
+        const { conversationId, text, attachments } = payload || {};
+
+        if (!isValidObjectId(conversationId)) {
+          return socket.emit('error', { message: 'Invalid conversationId' });
+        }
+
         await ChatService.sendMessage(
           conversationId,
           userId,
@@ -92,12 +91,51 @@ export default function chatSocketHandler(io) {
      * Event: typing:start
      * Payload: { conversationId }
      */
-    socket.on('typing:start', ({ conversationId }) => {
-      socket.to(`conversation:${conversationId}`).emit('user:typing', {
-        userId,
-        name: socket.user.name || '',
-        typing: true,
-      });
+    socket.on('typing:start', async (payload = {}) => {
+      try {
+        const { conversationId } = payload || {};
+
+        if (!isValidObjectId(conversationId)) {
+          return;
+        }
+
+        if (!socket.rooms.has(`conversation:${conversationId}`)) {
+          return socket.emit('error', { message: 'Join the conversation before typing' });
+        }
+
+        const conversation = await Conversation.findOne({
+          _id: conversationId,
+          isDeleted: false,
+          $or: [
+            { participants: socket.user._id },
+            ...( ['staff', 'internal', 'super-admin'].includes(role)
+              ? [{ _id: conversationId }]
+              : [])
+          ]
+        }).select('_id participants').lean();
+
+        if (!conversation) {
+          return socket.emit('error', { message: 'Not a participant' });
+        }
+
+        const isStaff = ['staff', 'internal', 'super-admin'].includes(role);
+        const isParticipant = isStaff || (conversation.participants || []).some(
+          (p) => p.toString() === userId
+        );
+
+        if (!isParticipant) {
+          return socket.emit('error', { message: 'Not a participant' });
+        }
+
+        socket.to(`conversation:${conversationId}`).emit('user:typing', {
+          userId,
+          name: socket.user.name || '',
+          typing: true,
+        });
+      } catch (err) {
+        logger.error('Error handling typing:start:', err);
+        socket.emit('error', { message: 'Failed to emit typing status' });
+      }
     });
 
     /**
@@ -105,12 +143,45 @@ export default function chatSocketHandler(io) {
      * Event: typing:stop
      * Payload: { conversationId }
      */
-    socket.on('typing:stop', ({ conversationId }) => {
-      socket.to(`conversation:${conversationId}`).emit('user:typing', {
-        userId,
-        name: socket.user.name || '',
-        typing: false,
-      });
+    socket.on('typing:stop', async (payload = {}) => {
+      try {
+        const { conversationId } = payload || {};
+
+        if (!isValidObjectId(conversationId)) {
+          return;
+        }
+
+        if (!socket.rooms.has(`conversation:${conversationId}`)) {
+          return socket.emit('error', { message: 'Join the conversation before typing' });
+        }
+
+        const conversation = await Conversation.findOne({
+          _id: conversationId,
+          isDeleted: false
+        }).select('_id participants').lean();
+
+        if (!conversation) {
+          return socket.emit('error', { message: 'Not a participant' });
+        }
+
+        const isStaff = ['staff', 'internal', 'super-admin'].includes(role);
+        const isParticipant = isStaff || (conversation.participants || []).some(
+          (p) => p.toString() === userId
+        );
+
+        if (!isParticipant) {
+          return socket.emit('error', { message: 'Not a participant' });
+        }
+
+        socket.to(`conversation:${conversationId}`).emit('user:typing', {
+          userId,
+          name: socket.user.name || '',
+          typing: false,
+        });
+      } catch (err) {
+        logger.error('Error handling typing:stop:', err);
+        socket.emit('error', { message: 'Failed to emit typing status' });
+      }
     });
 
     /**
@@ -118,8 +189,14 @@ export default function chatSocketHandler(io) {
      * Event: message:read
      * Payload: { conversationId }
      */
-    socket.on('message:read', async ({ conversationId }) => {
+    socket.on('message:read', async (payload = {}) => {
       try {
+        const { conversationId } = payload || {};
+
+        if (!isValidObjectId(conversationId)) {
+          return socket.emit('error', { message: 'Invalid conversationId' });
+        }
+
         await ChatService.markAsRead(conversationId, userId);
         socket.emit('conversation:read:ack', { conversationId });
       } catch (err) {

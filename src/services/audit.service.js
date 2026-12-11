@@ -1,5 +1,6 @@
 import AuditLog from '../models/auditLog.model.js';
 import ApiError from '../utils/ApiError.js';
+import { escapeRegex } from '../utils/escapeRegex.js';
 
 /**
  * Audit Service
@@ -240,7 +241,7 @@ class AuditService {
     const activities = await AuditLog.aggregate([
       {
         $match: {
-          action: { $regex: action, $options: 'i' },
+          action: { $regex: escapeRegex(action), $options: 'i' },
           timestamp: { $gte: startTime }
         }
       },

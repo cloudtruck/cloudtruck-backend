@@ -3,6 +3,7 @@ import * as staffController from '../controllers/staff.controller.js';
 import * as authController from '../controllers/auth.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
+import { requirePermission } from '../middlewares/requirePermission.js';
 import { requireDeleteApproval } from '../middlewares/requireDeleteApproval.js';
 import {
   createStaffSchema,
@@ -34,12 +35,12 @@ router.get('/:id/team', verifyJWT, checkRole('staff', 'internal', 'super-admin')
 router.get('/:id/has-permission/:permissionKey', verifyJWT, checkRole('staff', 'internal', 'super-admin'), validate(hasPermissionParamSchema), staffController.hasPermission);
 
 // Admin only - create and manage
-router.post('/', verifyJWT, checkRole('internal', 'super-admin'), validate(createStaffSchema), staffController.createStaff);
-router.patch('/:id', verifyJWT, checkRole('internal', 'super-admin'), validate(updateStaffSchema), staffController.updateStaff);
-router.post('/:id/permissions', verifyJWT, checkRole('internal', 'super-admin'), validate(assignPermissionsSchema), staffController.assignPermissions);
-router.patch('/:id/active-status', verifyJWT, checkRole('internal', 'super-admin'), validate(setActiveStatusSchema), staffController.setActiveStatus);
+router.post('/', verifyJWT, checkRole('internal', 'super-admin'), requirePermission('staff', 'manage'), validate(createStaffSchema), staffController.createStaff);
+router.patch('/:id', verifyJWT, checkRole('internal', 'super-admin'), requirePermission('staff', 'manage'), validate(updateStaffSchema), staffController.updateStaff);
+router.post('/:id/permissions', verifyJWT, checkRole('internal', 'super-admin'), requirePermission('staff', 'manage'), validate(assignPermissionsSchema), staffController.assignPermissions);
+router.patch('/:id/active-status', verifyJWT, checkRole('internal', 'super-admin'), requirePermission('staff', 'manage'), validate(setActiveStatusSchema), staffController.setActiveStatus);
 
 // Super admin only - delete (staff role requires approval from internal/super-admin)
-router.delete('/:id', verifyJWT, checkRole('super-admin', 'internal', 'staff'), validate(staffIdParamSchema), requireDeleteApproval('staff', 'Staff'), staffController.deleteStaff);
+router.delete('/:id', verifyJWT, checkRole('super-admin', 'internal', 'staff'), validate(staffIdParamSchema), requirePermission('staff', 'manage'), requireDeleteApproval('staff', 'Staff'), staffController.deleteStaff);
 
 export default router;

@@ -1518,9 +1518,61 @@ class BookingService {
     ];
 
     const logs = await AuditLog.find({ entityType: 'booking', action: { $in: ACTIONS } })
+      .select('+changes.before +changes.after') // select:false in schema; needed for status/driver messages below
       .sort({ timestamp: -1 })
       .limit(limit)
       .lean();
+
+    // Resolve human labels (BK id, route, driver/vehicle) for this page of logs.
+    // Audit writers never set context.description, so messages are built here from
+    // the stored changes — this also fixes historic logs without a backfill.
+    const bookingById = new Map();
+    const entityIds = [...new Set(logs.map((l) => String(l.entityId)))];
+    if (entityIds.length) {
+      const bookings = await Booking.find({ _id: { $in: entityIds } })
+        .select('bookingId pickup.city drop.city')
+        .lean();
+      bookings.forEach((b) => bookingById.set(String(b._id), b));
+    }
+    const assignedIds = (key) => [...new Set(logs.map((l) => l.changes?.after?.[key]).filter(Boolean).map(String))];
+    const [driverDocs, vehicleDocs] = await Promise.all([
+      assignedIds('driver').length ? Driver.find({ _id: { $in: assignedIds('driver') } }).select('name').lean() : [],
+      assignedIds('vehicle').length ? Vehicle.find({ _id: { $in: assignedIds('vehicle') } }).select('vehicleNumber').lean() : []
+    ]);
+    const driverById = new Map(driverDocs.map((d) => [String(d._id), d]));
+    const vehicleById = new Map(vehicleDocs.map((v) => [String(v._id), v]));
+
+    const labelStatus = (s) => (s ? String(s).replace(/-/g, ' ') : '');
+    const buildMessage = (l, booking, ref) => {
+      if (l.context?.description) return l.context.description;
+      const route = [booking?.pickup?.city || l.changes?.after?.pickup?.city, booking?.drop?.city || l.changes?.after?.drop?.city].filter(Boolean).join(' → ');
+      const forRef = ref ? ` ${ref}` : '';
+      const onRef = ref ? ` for ${ref}` : '';
+      switch (l.action) {
+        case 'CREATE_BOOKING':
+          return `Booking${forRef} created${route ? ` · ${route}` : ''}`;
+        case 'ASSIGN_DRIVER': {
+          const driver = driverById.get(String(l.changes?.after?.driver || ''));
+          const vehicle = vehicleById.get(String(l.changes?.after?.vehicle || ''));
+          return `${driver?.name || 'Driver'} assigned${vehicle?.vehicleNumber ? ` (${vehicle.vehicleNumber})` : ''}${onRef}`;
+        }
+        case 'UPDATE_BOOKING_STATUS': {
+          const from = labelStatus(l.changes?.before?.status);
+          const to = labelStatus(l.changes?.after?.status);
+          if (from && to) return `Booking${forRef}: ${from} → ${to}`;
+          return to ? `Booking${forRef} status updated to ${to}` : `Booking${forRef} status updated`;
+        }
+        case 'UPLOAD_DOCUMENT':
+          return `Document uploaded${onRef}`;
+        case 'MARK_PAYMENT_RECEIVED':
+          return `Payment received${onRef}`;
+        case 'CREATE_PAYMENT':
+        case 'UPDATE_PAYMENT':
+          return `Payment recorded${onRef}`;
+        default:
+          return `Booking${forRef} updated`;
+      }
+    };
 
     // Map audit log to activity shape expected by frontend
     const activities = logs.map((l) => {
@@ -1530,11 +1582,15 @@ class BookingService {
       else if (l.action === 'UPLOAD_DOCUMENT' && l.context && /pod/i.test(l.context.description || '')) type = 'pod_uploaded';
       else if (l.action === 'MARK_PAYMENT_RECEIVED' || l.action === 'CREATE_PAYMENT') type = 'payment_received';
 
+      const booking = bookingById.get(String(l.entityId));
+      const bookingId = booking?.bookingId || l.changes?.after?.bookingId || undefined;
+
       return {
         _id: l._id,
         type,
-        message: l.context?.description || `${l.action} on booking`,
-        bookingId: l.entityId,
+        message: buildMessage(l, booking, bookingId),
+        bookingId, // human BK… id shown in the UI badge
+        entityId: l.entityId, // Mongo id, kept for linking — not displayed
         timestamp: l.timestamp,
         metadata: l.context || {}
       };

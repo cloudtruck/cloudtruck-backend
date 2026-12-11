@@ -3,7 +3,7 @@ import * as authController from '../controllers/auth.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
-import { authLimiter, otpLimiter, otpVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { authLimiter, refreshLimiter, otpLimiter, otpVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import {
   sendOTPSchema,
@@ -25,7 +25,7 @@ router.post('/otp/send', otpLimiter, validate(sendOTPSchema), authController.sen
 router.post('/otp/resend', otpLimiter, validate(sendOTPSchema), authController.resendOTP);
 router.post('/otp/verify', otpVerifyLimiter, validate(verifyOTPSchema), authController.verifyOTP);
 router.post('/login/staff', authLimiter, validate(staffLoginSchema), authController.staffLogin);
-router.post('/refresh-token', authLimiter, validate(refreshTokenSchema), authController.refreshAccessToken);
+router.post('/refresh-token', refreshLimiter, validate(refreshTokenSchema), authController.refreshAccessToken);
 router.post('/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
 router.post('/reset-password/consume', authLimiter, validate(consumePasswordResetSchema), authController.consumePasswordReset);
 

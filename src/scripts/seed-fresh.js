@@ -405,10 +405,19 @@ const ROLE_TEMPLATES = [
   },
 ];
 
-// Every role template gets supplier.read (self-service access) unless already present,
-// mirroring seed-role-templates.js.
+// Baseline permissions required by every role template, mirroring seed-role-templates.js.
+const BASELINE_PERMISSIONS = [
+  'dashboard.view',
+  'notification.read',
+  'supplier.read',
+  'master-data.read',
+  'booking.read',
+];
+
 for (const t of ROLE_TEMPLATES) {
-  if (!t.permissions.includes('supplier.read')) t.permissions.push('supplier.read');
+  for (const perm of BASELINE_PERMISSIONS) {
+    if (!t.permissions.includes(perm)) t.permissions.push(perm);
+  }
 }
 
 async function seedRoleTemplates() {

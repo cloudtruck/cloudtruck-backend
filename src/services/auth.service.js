@@ -466,7 +466,10 @@ class AuthService {
         expiresAt: this.getExpiryDate(process.env.REFRESH_TOKEN_EXPIRY || '30d')
       });
 
+      // The admin keeps its access token in memory only, so a page reload restores the
+      // session from this response: return the fresh profile, as login does.
       return {
+        user: user.toJSON(),
         accessToken: newAccessToken,
         refreshToken: newRefreshToken
       };

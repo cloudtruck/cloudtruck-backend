@@ -82,4 +82,24 @@ export const staffPermissionKeys = async (userId) => {
   );
 };
 
+/**
+ * Additively grants a role template's permissions to every active-or-inactive,
+ * non-deleted staff member on that template. Permissions assigned manually are
+ * never removed, and $addToSet keeps the operation idempotent.
+ *
+ * @param {string|import('mongoose').Types.ObjectId} templateId - RoleTemplate _id
+ * @param {Array<string|import('mongoose').Types.ObjectId>} permissionIds - Permission _ids to grant
+ * @returns {Promise<number>} number of staff records modified
+ */
+export const grantTemplatePermissionsToStaff = async (templateId, permissionIds) => {
+  if (!permissionIds?.length) return 0;
+  const result = await Staff.updateMany(
+    { roleTemplate: templateId, isDeleted: false },
+    { $addToSet: { permissions: { $each: permissionIds } } },
+    // Skip the updatedAt bump so modifiedCount reflects real permission changes only.
+    { timestamps: false }
+  );
+  return result.modifiedCount;
+};
+
 export default staffHasPermission;

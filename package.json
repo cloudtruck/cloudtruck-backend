@@ -33,6 +33,7 @@
     "fix:driver-availability": "node --env-file .env src/scripts/fix-driver-availability.js",
     "migrate:user-phone-role-index": "node --env-file .env src/scripts/migrate-user-phone-role-index.js",
     "migrate:vehicle-owner": "node --env-file .env src/scripts/migrate-vehicle-owner.js",
+    "backfill:staff-permissions": "node --env-file .env src/scripts/backfill-staff-template-permissions.js",
     "test": "NODE_ENV=test mocha --exit --recursive test --timeout 10000"
   },
   "keywords": [

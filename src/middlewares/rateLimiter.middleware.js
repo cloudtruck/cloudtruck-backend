@@ -134,10 +134,10 @@ export const globalLimiter = rateLimit({
  * Auth Rate Limiter
  * For login, register, OTP endpoints
  * Stricter limits to prevent brute force attacks
- * Limits: 5 requests per 15 minutes per IP
+ * Limits: 5 requests per 5 minutes per IP
  */
 export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
+  windowMs: 5 * 60 * 1000, // 5 minutes
   max: 5, // Limit each IP to 5 login requests per windowMs
   message: 'Too many authentication attempts, please try again later',
   skipSuccessfulRequests: false, // Count all requests, even successful ones
@@ -145,6 +145,22 @@ export const authLimiter = rateLimit({
   skip: skipInTest,
   handler,
   store: createRedisStore('rl:auth:')
+});
+
+/**
+ * Refresh-token limiter.
+ * Every admin page load refreshes the session (the access token is in memory only),
+ * so successful refreshes must not count; only failed attempts (invalid/reused tokens) do.
+ */
+export const refreshLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 5,
+  message: 'Too many authentication attempts, please try again later',
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => req.ip || req.connection?.remoteAddress,
+  skip: skipInTest,
+  handler,
+  store: createRedisStore('rl:refresh:')
 });
 
 /**

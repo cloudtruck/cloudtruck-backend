@@ -79,6 +79,18 @@ describe('Role-scoped refresh cookies', function () {
     expect(cookieNamed(res, 'refreshToken_staff'), 'rotated scoped cookie').to.exist;
   });
 
+  it('refresh returns the user profile (without password) so a reloaded admin session is restored', async function () {
+    const res = await request(app)
+      .post('/api/v1/auth/refresh-token')
+      .set('Cookie', [`refreshToken_staff=${staffLogin.refreshToken}`])
+      .send({ scope: 'staff' });
+    expect(res.status).to.equal(200);
+    expect(res.body.data.user, 'user profile').to.be.an('object');
+    expect(res.body.data.user.email).to.equal(staffEmail);
+    expect(res.body.data.user.role).to.equal('staff');
+    expect(res.body.data.user).to.not.have.property('password');
+  });
+
   it('scope=customer with only the staff cookie (and a legacy cookie) is rejected, never picked up cross-scope', async function () {
     const res = await request(app)
       .post('/api/v1/auth/refresh-token')

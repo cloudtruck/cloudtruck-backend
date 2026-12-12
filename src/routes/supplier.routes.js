@@ -15,6 +15,8 @@ import {
   createFleetVehicleSchema,
   rejectSupplierSchema,
   blacklistSupplierSchema,
+  updateMyFleetDriverSchema,
+  assignFleetDriverSchema,
 } from '../validators/supplier.validator.js';
 import {
   createSupplier,
@@ -43,6 +45,9 @@ import {
   getAvailableDrivers,
   addMyFleetDriver,
   addMyFleetVehicle,
+  updateMyFleetDriver,
+  removeMyFleetDriver,
+  assignMyFleetVehicleDriver,
 } from '../controllers/supplier.controller.js';
 
 const router = Router();
@@ -58,10 +63,13 @@ router.get('/my-profile',         isSupplier,        getMyProfile);
 router.patch('/my-profile',       isSupplier,        validate(updateSupplierSchema), updateMyProfile);
 router.get('/my-bookings',        isSupplier,        getSupplierBookings);
 router.get('/my-dashboard',       isSupplier,        getSupplierDashboard);
-router.get('/my-fleet/drivers',   isSupplier,        getFleetDrivers);
-router.post('/my-fleet/drivers',  isSupplier,        validate(addDriverToFleetSchema), addMyFleetDriver);
-router.get('/my-fleet/vehicles',  isSupplier,        getFleetVehicles);
-router.post('/my-fleet/vehicles', isSupplier,        validate(createFleetVehicleSchema), addMyFleetVehicle);
+router.get('/my-fleet/drivers',                        isSupplier, getFleetDrivers);
+router.post('/my-fleet/drivers',                       isSupplier, validate(addDriverToFleetSchema), addMyFleetDriver);
+router.patch('/my-fleet/drivers/:driverId',            isSupplier, validate(updateMyFleetDriverSchema), updateMyFleetDriver);
+router.delete('/my-fleet/drivers/:driverId',           isSupplier, removeMyFleetDriver);
+router.get('/my-fleet/vehicles',                       isSupplier, getFleetVehicles);
+router.post('/my-fleet/vehicles',                      isSupplier, validate(createFleetVehicleSchema), addMyFleetVehicle);
+router.patch('/my-fleet/vehicles/:vehicleId/assign-driver', isSupplier, validate(assignFleetDriverSchema), assignMyFleetVehicleDriver);
 
 // ── Admin CRUD ──────────────────────────────────────────────────────────────
 router.get('/',   isStaff, requirePermission('supplier', 'read'), validate(getSuppliersQuerySchema), getAllSuppliers);

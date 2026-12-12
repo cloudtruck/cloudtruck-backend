@@ -498,6 +498,12 @@ class SupplierService {
       { supplierOwner: null }
     );
 
+    // Clear currentDriver on any fleet vehicle assigned to this driver
+    await Vehicle.updateMany(
+      { currentDriver: driverId, supplierOwner: supplierId },
+      { currentDriver: null }
+    );
+
     // Decrement fleet counters
     await Supplier.findByIdAndUpdate(supplierId, {
       $inc: {
@@ -510,6 +516,90 @@ class SupplierService {
   }
 
   /**
+   * Update a driver belonging to a supplier's fleet.
+   */
+  static async updateMyFleetDriver(supplierId, driverId, data, actorId) {
+    if (!supplierId) throw new ApiError(404, 'Supplier profile not found');
+
+    const driver = await Driver.findOne({ _id: driverId, supplierOwner: supplierId, isDeleted: false });
+    if (!driver) throw new ApiError(404, 'Driver not found in this fleet');
+
+    const allowed = ['name', 'licenseNumber', 'availability'];
+    const updates = {};
+    for (const key of allowed) {
+      if (data[key] !== undefined) updates[key] = data[key];
+    }
+
+    Object.assign(driver, updates);
+    await driver.save();
+
+    await AuditLog.create({
+      action: 'supplier.driver.updated',
+      entity: 'Driver',
+      entityId: driver._id,
+      performedBy: actorId,
+      changes: updates,
+    }).catch(() => null);
+
+    return driver;
+  }
+
+  /**
+   * Assign or unassign a fleet driver to a fleet vehicle.
+   */
+  static async assignDriverToFleetVehicle(supplierId, vehicleId, driverId, actorId) {
+    if (!supplierId) throw new ApiError(404, 'Supplier profile not found');
+
+    const vehicle = await Vehicle.findOne({
+      _id: vehicleId,
+      supplierOwner: supplierId,
+      isDeleted: false,
+    });
+    if (!vehicle) throw new ApiError(404, 'Vehicle not found in this fleet');
+
+    if (driverId) {
+      const driver = await Driver.findOne({
+        _id: driverId,
+        supplierOwner: supplierId,
+        isDeleted: false,
+      }).populate('user', 'phone');
+      if (!driver) throw new ApiError(404, 'Driver not found in this fleet');
+
+      // Clear currentDriver on any other vehicle in the fleet assigned to this driver
+      await Vehicle.updateMany(
+        {
+          _id: { $ne: vehicle._id },
+          supplierOwner: supplierId,
+          currentDriver: driver._id,
+          isDeleted: false,
+        },
+        { currentDriver: null }
+      );
+
+      vehicle.currentDriver = driver._id;
+      if (driver.user?.phone) {
+        vehicle.driverPhoneNumber = driver.user.phone;
+      }
+    } else {
+      vehicle.currentDriver = null;
+    }
+
+    await vehicle.save();
+
+    await AuditLog.create({
+      action: 'supplier.vehicle.driverAssigned',
+      entity: 'Vehicle',
+      entityId: vehicle._id,
+      performedBy: actorId,
+      changes: { driverId: driverId || null },
+    }).catch(() => null);
+
+    return Vehicle.findById(vehicle._id)
+      .populate('ownerRef.item', 'name phone displayName companyName')
+      .populate('currentDriver', 'name phone licenseNumber availability');
+  }
+
+  /**
    * Get paginated list of drivers in a supplier's fleet.
    */
   static async getFleetDrivers(supplierId, pagination = {}) {
@@ -518,7 +608,7 @@ class SupplierService {
     }
     const { page = 1, limit = 20, sort = '-createdAt' } = pagination;
 
-    return Driver.paginate(
+    const result = await Driver.paginate(
       { supplierOwner: supplierId, isDeleted: false },
       {
         page: parseInt(page),
@@ -527,6 +617,33 @@ class SupplierService {
         populate: [{ path: 'user', select: 'phone status' }],
       }
     );
+
+    const driverIds = result.data.map((d) => d._id);
+    if (driverIds.length > 0) {
+      const vehicles = await Vehicle.find({
+        currentDriver: { $in: driverIds },
+        isDeleted: false,
+      })
+        .select('vehicleNumber truckType availability currentDriver')
+        .lean();
+
+      const vehicleByDriverId = new Map();
+      for (const v of vehicles) {
+        if (v.currentDriver) {
+          vehicleByDriverId.set(String(v.currentDriver), v);
+        }
+      }
+
+      result.data = result.data.map((d) => {
+        const obj = d.toObject ? d.toObject() : d;
+        return {
+          ...obj,
+          vehicle: vehicleByDriverId.get(String(obj._id)) || null,
+        };
+      });
+    }
+
+    return result;
   }
 
   /**
@@ -545,7 +662,10 @@ class SupplierService {
         page: parseInt(page),
         limit: parseInt(limit),
         sort,
-        populate: [{ path: 'ownerRef.item', select: 'name phone displayName companyName' }],
+        populate: [
+          { path: 'ownerRef.item', select: 'name phone displayName companyName' },
+          { path: 'currentDriver', select: 'name phone licenseNumber availability' },
+        ],
       }
     );
   }

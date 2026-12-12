@@ -139,6 +139,43 @@ export const addMyFleetVehicle = asyncHandler(async (req, res) => {
   res.status(201).json(new ApiResponse(201, vehicle, 'Vehicle added to fleet successfully'));
 });
 
+export const updateMyFleetDriver = asyncHandler(async (req, res) => {
+  const supplierId = await resolveSupplierId(req);
+  if (!supplierId) throw new ApiError(404, 'Supplier profile not found');
+  const driver = await SupplierService.updateMyFleetDriver(
+    supplierId,
+    req.params.driverId,
+    req.body,
+    req.user._id
+  );
+  res.json(new ApiResponse(200, driver, 'Driver updated successfully'));
+});
+
+export const removeMyFleetDriver = asyncHandler(async (req, res) => {
+  const supplierId = await resolveSupplierId(req);
+  if (!supplierId) throw new ApiError(404, 'Supplier profile not found');
+  await SupplierService.removeDriverFromFleet(supplierId, req.params.driverId, req.user._id);
+  res.json(new ApiResponse(200, null, 'Driver removed from fleet'));
+});
+
+export const assignMyFleetVehicleDriver = asyncHandler(async (req, res) => {
+  const supplierId = await resolveSupplierId(req);
+  if (!supplierId) throw new ApiError(404, 'Supplier profile not found');
+  const vehicle = await SupplierService.assignDriverToFleetVehicle(
+    supplierId,
+    req.params.vehicleId,
+    req.body.driverId,
+    req.user._id
+  );
+  res.json(
+    new ApiResponse(
+      200,
+      vehicle,
+      req.body.driverId ? 'Driver assigned to vehicle' : 'Driver unassigned from vehicle'
+    )
+  );
+});
+
 export const removeDriverFromFleet = asyncHandler(async (req, res) => {
   await SupplierService.removeDriverFromFleet(req.params.id, req.params.driverId, req.user._id);
   res.json(new ApiResponse(200, null, 'Driver removed from fleet'));

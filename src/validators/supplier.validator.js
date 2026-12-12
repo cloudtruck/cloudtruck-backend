@@ -87,3 +87,26 @@ export const blacklistSupplierSchema = z.object({
     reason: z.string().min(1),
   }),
 });
+
+export const updateMyFleetDriverSchema = z.object({
+  params: z.object({
+    driverId: objectId,
+  }),
+  body: z.object({
+    name: z.string().trim().min(2, 'Name must be at least 2 characters').optional(),
+    licenseNumber: z.string().trim().min(1, 'License number cannot be empty').optional(),
+    availability: z.enum(['available', 'on-trip', 'offline']).optional(),
+  }).refine(
+    (data) => data.name !== undefined || data.licenseNumber !== undefined || data.availability !== undefined,
+    { message: 'At least one field (name, licenseNumber, availability) is required' }
+  ),
+});
+
+export const assignFleetDriverSchema = z.object({
+  params: z.object({
+    vehicleId: objectId,
+  }),
+  body: z.object({
+    driverId: objectId.nullable(),
+  }),
+});

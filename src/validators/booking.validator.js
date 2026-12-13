@@ -287,6 +287,20 @@ export const assignDriverSchema = z.object({
 });
 
 /**
+ * Assign Bidder Validator (no driver/vehicle details)
+ * POST /api/v1/bookings/:id/assign-bidder
+ */
+const objectId = (msg) => z.string().regex(/^[0-9a-fA-F]{24}$/, msg);
+export const assignBidderSchema = z.object({
+  params: z.object({
+    id: z.string().min(1, 'Booking ID is required')
+  }),
+  body: z
+    .object({ driverId: objectId('Invalid driver ID').optional(), supplierId: objectId('Invalid supplier ID').optional() })
+    .refine((b) => !!b.driverId !== !!b.supplierId, 'Provide exactly one of driverId or supplierId')
+});
+
+/**
  * Cancel Booking Validator
  * POST /api/v1/bookings/:id/cancel
  */

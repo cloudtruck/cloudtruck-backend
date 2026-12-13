@@ -579,6 +579,15 @@ export const assignDriver = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Assign a booking to a bidder without driver/vehicle details
+ * POST /api/v1/bookings/:id/assign-bidder
+ */
+export const assignBidder = asyncHandler(async (req, res) => {
+  const booking = await BookingService.assignBidder(req.params.id, req.body, req.user._id);
+  return res.status(200).json(new ApiResponse(200, booking, 'Bidder assigned successfully'));
+});
+
+/**
  * Get Dashboard Activities
  * GET /api/v1/bookings/dashboard/activities
  */

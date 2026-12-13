@@ -11,6 +11,7 @@ import {
   updateStatusSchema,
   updateBookingSchema,
   assignDriverSchema,
+  assignBidderSchema,
   cancelBookingSchema,
   addDelaySchema,
   getStatsQuerySchema,
@@ -100,6 +101,16 @@ router.post(
   requirePermission('booking', 'assign'),
   validate(assignDriverSchema),
   bookingController.assignDriver
+);
+
+// Staff only - assign to a bidder (driver/supplier) without driver/vehicle details
+router.post(
+  '/:id/assign-bidder',
+  verifyJWT,
+  checkRole('staff', 'internal', 'super-admin'),
+  requirePermission('booking', 'assign'),
+  validate(assignBidderSchema),
+  bookingController.assignBidder
 );
 
 // Customer or Staff - cancel booking

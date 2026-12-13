@@ -1229,6 +1229,75 @@ class BookingService {
     return result;
   }
 
+  /** Staff profile (or ad-hoc object for super-admin) allowed to assign; throws 403 otherwise. */
+  static async _resolveAssigningStaff(userId, session) {
+    let staff = await Staff.findOne({ user: userId }).session(session);
+    if (!staff) {
+      const user = await User.findById(userId).session(session);
+      if (user && user.role === 'super-admin') {
+        staff = { user: userId, name: user.name || 'Admin' };
+      }
+    }
+    if (!staff) {
+      throw new ApiError(403, 'Only staff members can assign drivers');
+    }
+    return staff;
+  }
+
+  /**
+   * Assign an indent to one of its bidders (driver or supplier) without driver/vehicle
+   * details; the office confirms those with the bidder by phone. No driver/vehicle slot
+   * is claimed. Exactly one of driverId / supplierId must be given.
+   */
+  static async assignBidder(bookingId, { driverId, supplierId }, userId) {
+    const staff = await BookingService._resolveAssigningStaff(userId);
+    const bidderMatch = driverId ? { driver: driverId } : { supplier: supplierId };
+
+    const booking = await Booking.findOneAndUpdate(
+      {
+        $or: [{ _id: bookingId }, { bookingId }],
+        isDeleted: false,
+        status: { $in: ['created', 'under-review'] },
+        interestedDrivers: { $elemMatch: bidderMatch },
+      },
+      {
+        $set: {
+          ...(driverId ? { driver: driverId } : { supplierEntity: supplierId }),
+          assignedBy: staff._id || userId,
+          assignedAt: new Date(),
+          status: 'assigned',
+        },
+        $push: {
+          statusHistory: {
+            status: 'assigned',
+            updatedBy: userId,
+            timestamp: new Date(),
+            notes: `Assigned to bidding ${driverId ? 'driver' : 'supplier'}; driver/vehicle to be confirmed by phone`,
+          },
+        },
+      },
+      { new: true }
+    );
+
+    if (!booking) {
+      // Distinguish the failure for the caller
+      const exists = await Booking.exists({ $or: [{ _id: bookingId }, { bookingId }], isDeleted: false });
+      throw exists
+        ? new ApiError(400, 'Booking is already assigned or the bidder has not bid on it')
+        : new ApiError(404, 'Booking not found');
+    }
+
+    await AuditLog.create({
+      user: userId,
+      action: 'ASSIGN_DRIVER',
+      entityType: 'booking',
+      entityId: booking._id,
+      changes: { before: { status: 'created' }, after: { driver: driverId, supplier: supplierId } },
+    });
+
+    return booking;
+  }
+
   static async _assignDriverInTransaction(bookingId, driverId, vehicleId, userId, session) {
     const bookingFilter = {
       $or: [{ _id: bookingId }, { bookingId }],
@@ -1247,21 +1316,7 @@ class BookingService {
       throw new ApiError(400, 'Cannot assign driver. Booking already assigned or in progress');
     }
 
-    // Find staff profile
-    let staff = await Staff.findOne({ user: userId }).session(session);
-    
-    // If no staff profile, check if user is admin/super-admin
-    if (!staff) {
-      const user = await User.findById(userId).session(session);
-      if (user && user.role === 'super-admin') {
-        // Create an ad-hoc staff object for validation if they are admin
-        staff = { user: userId, name: user.name || 'Admin' };
-      }
-    }
-
-    if (!staff) {
-      throw new ApiError(403, 'Only staff members can assign drivers');
-    }
+    const staff = await BookingService._resolveAssigningStaff(userId, session);
 
     // Verify driver exists and is available
     const driver = await Driver.findById(driverId).session(session);

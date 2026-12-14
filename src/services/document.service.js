@@ -520,16 +520,17 @@ class DocumentService {
     const booking = await DocumentService.#findBooking(bookingId);
     await this.#assertBookingAccess(booking, userId, userRole);
 
-    const documents = await this.getDocumentsByEntity('booking', bookingId);
+    const documents = await this.getDocumentsByEntity('booking', booking._id);
+    const getDocType = (d) => d.type || d.documentType;
 
     return {
       all: documents,
-      pod: documents.filter((d) => d.documentType === 'pod'),
-      lrCopy: documents.filter((d) => d.documentType === 'lr-copy'),
-      weightSlip: documents.filter((d) => d.documentType === 'weight-slip'),
-      loadingImages: documents.filter((d) => d.documentType === 'loading-image'),
-      lr: documents.filter((d) => d.documentType === 'lr'),
-      other: documents.filter((d) => !['pod', 'lr', 'lr-copy', 'weight-slip', 'loading-image'].includes(d.documentType))
+      pod: documents.filter((d) => getDocType(d) === 'pod'),
+      lrCopy: documents.filter((d) => getDocType(d) === 'lr-copy'),
+      weightSlip: documents.filter((d) => getDocType(d) === 'weight-slip'),
+      loadingImages: documents.filter((d) => getDocType(d) === 'loading-image'),
+      lr: documents.filter((d) => getDocType(d) === 'lr'),
+      other: documents.filter((d) => !['pod', 'lr', 'lr-copy', 'weight-slip', 'loading-image'].includes(getDocType(d)))
     };
   }
 

@@ -58,6 +58,20 @@ export const getTruckTypes = asyncHandler(async (req, res) => {
  * Get All Bookings
  * GET /api/v1/bookings
  */
+const mapDocRef = (d) =>
+  d?.url
+    ? {
+        _id: d._id,
+        url: d.url,
+        format: d.format || null,
+        resourceType: d.resourceType || null,
+        type: d.type || null,
+        uploadedAt: d.uploadedAt || null,
+        fileType: d.fileType || d.format || null,
+        originalName: d.originalName || d.meta?.originalName || null,
+      }
+    : null;
+
 // Helper: normalize booking document to frontend Booking shape
 export const mapBooking = (b) => {
   const bk = b.toObject ? b.toObject() : b;
@@ -140,8 +154,11 @@ export const mapBooking = (b) => {
       };
     }),
     images: bk.cargoDocuments || bk.images || [],
-    loadingDocuments: (bk.loadingDocuments || []).map(d => d?.url ? { _id: d._id, url: d.url, fileType: d.fileType } : null).filter(Boolean),
-    otherDocuments: (bk.otherDocuments || []).map(d => d?.url ? { _id: d._id, url: d.url, fileType: d.fileType } : null).filter(Boolean),
+    loadingDocuments: (bk.loadingDocuments || []).map(mapDocRef).filter(Boolean),
+    podDocuments: (bk.podDocuments || []).map(mapDocRef).filter(Boolean),
+    lrCopyDocuments: (bk.lrCopyDocuments || []).map(mapDocRef).filter(Boolean),
+    weightSlipDocuments: (bk.weightSlipDocuments || []).map(mapDocRef).filter(Boolean),
+    otherDocuments: (bk.otherDocuments || []).map(mapDocRef).filter(Boolean),
     hasPendingPaymentRequest: (bk.paymentRequests || []).some(r => r.status === 'pending'),
     lastKnownLocation: bk.lastKnownLocation || null,
     lastLocationUpdate: bk.lastLocationUpdate || null,
@@ -189,12 +206,7 @@ export const mapBooking = (b) => {
       remarks: bk.lrDetails.remarks || null,
       uploadedAt: bk.lrDetails.uploadedAt || null,
       uploadedBy: bk.lrDetails.uploadedBy?.name || null,
-      documents: (bk.lrDetails.documents || []).filter(d => d?.url).map(d => ({
-        _id: d._id,
-        url: d.url,
-        fileType: d.fileType,
-        originalName: d.originalName,
-      })),
+      documents: (bk.lrDetails.documents || []).map(mapDocRef).filter(Boolean),
     } : null,
     podDetails: bk.podDetails ? {
       receiverName: bk.podDetails.receiverName || null,

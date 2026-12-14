@@ -22,6 +22,14 @@ import logger from '../utils/logger.js';
 import { getRedisClient } from '../config/redis.js';
 import { addTrip as ftAddTrip } from './freighttiger.service.js';
 
+// Notifications address Users; Booking.customer is a Customer doc/id.
+const customerUserId = async (customerRef) => {
+  if (customerRef?.user) return customerRef.user;
+  if (!customerRef) return null;
+  const c = await Customer.findById(customerRef._id || customerRef).select('user').lean();
+  return c?.user || null;
+};
+
 const STAFF_ROLES = ['staff', 'internal', 'super-admin'];
 
 const DASHBOARD_CACHE_TTL = 60; // seconds
@@ -423,15 +431,17 @@ class BookingService {
     // Send notifications — fire-and-forget, don't block API response
     const bookingId = booking.bookingId;
 
-    NotificationService.sendNotification({
-      recipient: customer._id,
-      type: 'booking_created',
-      title: 'Booking Created',
-      message: `Your booking ${bookingId} has been created successfully`,
-      entityType: 'booking',
-      entityId: booking._id,
-      channels: ['push', 'in-app']
-    }).catch(err => logger.error('Failed to send booking created notification:', err));
+    customerUserId(customer)
+      .then(uid => NotificationService.sendNotification({
+        recipient: uid,
+        type: 'booking_created',
+        title: 'Booking Created',
+        message: `Your booking ${bookingId} has been created successfully`,
+        entityType: 'booking',
+        entityId: booking._id,
+        channels: ['push', 'in-app']
+      }))
+      .catch(err => logger.error('Failed to send booking created notification:', err));
 
     // Notify staff in parallel
     Staff.find({ isActive: true, department: 'operations' }).then(staffUsers => {
@@ -749,11 +759,14 @@ class BookingService {
       .populate('payments')
       .populate({ path: 'supervisor', select: 'name department', populate: { path: 'user', select: 'phone' } })
       .populate({ path: 'trafficController', select: 'name department', populate: { path: 'user', select: 'phone' } })
-      .populate({ path: 'lrDetails.documents', select: 'url fileType originalName' })
+      .populate({ path: 'lrDetails.documents', select: 'url format resourceType type uploadedAt meta' })
       .populate({ path: 'lrDetails.uploadedBy', select: 'name' })
-      .populate({ path: 'podDetails.receiverSignatureDocument', select: 'url fileType' })
-      .populate({ path: 'loadingDocuments', select: 'url fileType originalName' })
-      .populate({ path: 'otherDocuments', select: 'url fileType originalName' });
+      .populate({ path: 'podDetails.receiverSignatureDocument', select: 'url format resourceType' })
+      .populate({ path: 'podDocuments', select: 'url format resourceType type uploadedAt meta' })
+      .populate({ path: 'lrCopyDocuments', select: 'url format resourceType type uploadedAt meta' })
+      .populate({ path: 'weightSlipDocuments', select: 'url format resourceType type uploadedAt meta' })
+      .populate({ path: 'loadingDocuments', select: 'url format resourceType type uploadedAt meta' })
+      .populate({ path: 'otherDocuments', select: 'url format resourceType type uploadedAt meta' });
 
     // Bidding tab in CRM needs bidder names/phones; other roles keep IDs only
     // (drivers and customers must not see other bidders' contact details)
@@ -1014,7 +1027,7 @@ class BookingService {
 
     if (notificationMap[newStatus]) {
       await NotificationService.sendNotification({
-        recipient: booking.customer,
+        recipient: await customerUserId(booking.customer),
         type: `booking_${newStatus}`,
         title: notificationMap[newStatus].title,
         message: notificationMap[newStatus].message,
@@ -1535,7 +1548,7 @@ class BookingService {
     });
 
     await NotificationService.sendNotification({
-      recipient: booking.customer,
+      recipient: await customerUserId(booking.customer),
       type: 'driver_assigned',
       title: 'Driver Assigned',
       message: `Driver ${driver.name} has been assigned to your booking`,
@@ -1852,7 +1865,7 @@ class BookingService {
 
     // Notify relevant parties
     await NotificationService.sendNotification({
-      recipient: booking.customer,
+      recipient: await customerUserId(booking.customer),
       type: 'booking_cancelled',
       title: 'Booking Cancelled',
       message: `Booking ${booking.bookingId} has been cancelled. Reason: ${reason}`,
@@ -1910,7 +1923,7 @@ class BookingService {
 
     // Notify customer
     await NotificationService.sendNotification({
-      recipient: booking.customer,
+      recipient: await customerUserId(booking.customer),
       type: 'booking_delayed',
       title: 'Booking Delayed',
       message: `Booking ${booking.bookingId} is delayed. Reason: ${reason}`,

@@ -9,6 +9,7 @@ import MasterData from '../models/masterData.model.js';
 import DocumentService from './document.service.js';
 import NotificationService from './notification.service.js';
 import ApiError from '../utils/ApiError.js';
+import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 import { normalizePhone } from '../utils/phone.js';
 import { regexContains } from '../utils/escapeRegex.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
@@ -880,11 +881,9 @@ class DriverService {
 
     // Filter by booking status
     // Special case: 'active' maps to multiple in-progress statuses
-    const ACTIVE_STATUSES = ['assigned', 'driver-en-route', 'reached-pickup', 'loaded', 'in-transit', 'reached-destination'];
-
     if (status) {
       if (status === 'active') {
-        query.status = { $in: ACTIVE_STATUSES };
+        query.status = { $in: ACTIVE_BOOKING_STATUSES };
       } else {
         query.status = status;
       }

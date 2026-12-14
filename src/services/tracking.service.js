@@ -4,6 +4,7 @@ import Driver from '../models/driver.model.js';
 import EwayBill from '../models/ewayBill.model.js';
 import LocationService from './location.service.js';
 import ApiError from '../utils/ApiError.js';
+import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 import logger from '../utils/logger.js';
 import NotificationService from './notification.service.js';
 import Customer from '../models/customer.model.js';
@@ -419,17 +420,8 @@ class TrackingService {
    * @returns {Promise<Array>}
    */
   static async getLiveTrips() {
-    const activeStatuses = [
-      'assigned',
-      'driver-en-route',
-      'reached-pickup',
-      'loaded',
-      'in-transit',
-      'reached-destination'
-    ];
-
     const liveBookings = await Booking.find({
-      status: { $in: activeStatuses },
+      status: { $in: ACTIVE_BOOKING_STATUSES },
       isDeleted: false
     })
       .populate('driver', 'name phone profileImage')

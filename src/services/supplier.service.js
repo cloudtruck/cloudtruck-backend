@@ -9,6 +9,7 @@ import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
 import { regexContains } from '../utils/escapeRegex.js';
 import cloudinary from '../config/cloudinary.js';
+import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 
 class SupplierService {
   /**
@@ -778,7 +779,7 @@ class SupplierService {
     const { page = 1, limit = 20, sort = '-createdAt', status } = { ...filters, ...pagination };
 
     const query = { supplierEntity: supplierId, isDeleted: false };
-    if (status) query.status = status;
+    if (status) query.status = status === 'active' ? { $in: ACTIVE_BOOKING_STATUSES } : status;
 
     return Booking.paginate(query, {
       page: parseInt(page),

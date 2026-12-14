@@ -31,6 +31,9 @@ export const BOOKING_STATUS = {
   CANCELLED: 'cancelled'
 };
 
+// In-progress booking statuses ("active trip"). Shared by driver, supplier and live-tracking queries.
+export const ACTIVE_BOOKING_STATUSES = ['assigned', 'driver-en-route', 'reached-pickup', 'loaded', 'in-transit', 'reached-destination'];
+
 // Payment Status
 export const PAYMENT_STATUS = {
   UNPAID: 'unpaid',

@@ -16,7 +16,8 @@ import {
   addMaintenanceSchema,
   getAvailableVehiclesQuerySchema,
   updateMyTruckSchema,
-  rejectVehicleSchema
+  rejectVehicleSchema,
+  verifyExternalVehicleSchema
 } from '../validators/vehicle.validator.js';
 
 const router = express.Router();
@@ -54,6 +55,8 @@ router.patch('/:id', verifyJWT, checkRole('driver', 'staff', 'internal', 'super-
 // Staff/Admin routes - verification
 router.post('/:id/verify', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'verify'), validate(verifyVehicleSchema), vehicleController.verifyVehicle);
 router.post('/:id/reject', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'verify'), validate(rejectVehicleSchema), vehicleController.rejectVehicle);
+// Paid per-hit lookup (DH BOSS RC + FASTag); cached for 24h unless body.force is true
+router.post('/:id/verify-external', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('vehicle', 'verify'), validate(verifyExternalVehicleSchema), vehicleController.verifyExternalVehicle);
 
 // Staff/Admin routes - operations
 router.post('/:id/location', verifyJWT, checkRole('staff', 'driver', 'internal', 'super-admin'), requirePermissionForStaff(vehicleUpdate), validate(updateLocationSchema), vehicleController.updateLocation);

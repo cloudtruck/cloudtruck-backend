@@ -119,6 +119,23 @@ export const verifyVehicleSchema = z.object({
 });
 
 /**
+ * Verify Vehicle Externally Validator (RC + FASTag lookup)
+ * POST /api/v1/vehicles/:id/verify-external
+ */
+export const verifyExternalVehicleSchema = z.object({
+  params: z.object({
+    id: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid vehicle ID')
+  }),
+  body: z
+    .object({
+      force: z.boolean().optional(),
+      // DH BOSS FASTag issuer code, e.g. HDFC00000NAT5K
+      billerId: z.string().regex(/^[A-Z0-9]{14}$/, 'Invalid FASTag biller ID').optional()
+    })
+    .optional()
+});
+
+/**
  * Reject Vehicle Validator
  * POST /api/v1/vehicles/:id/reject
  */

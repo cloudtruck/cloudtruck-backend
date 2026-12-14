@@ -56,7 +56,8 @@ export const getVehicleById = asyncHandler(async (req, res) => {
 
   await assertVehicleAccess(req, id);
 
-  const vehicle = await VehicleService.getVehicleById(id);
+  // Drivers may read their own truck, but not the raw RC lookup about its owner.
+  const vehicle = await VehicleService.getVehicleById(id, req.user.role !== 'driver');
 
   return res.status(200).json(
     new ApiResponse(200, vehicle, 'Vehicle fetched successfully')
@@ -324,6 +325,35 @@ export const verifyVehicle = asyncHandler(async (req, res) => {
 
   return res.status(200).json(
     new ApiResponse(200, vehicle, 'Vehicle verified successfully')
+  );
+});
+
+/**
+ * Fetch external RC + FASTag data for a vehicle
+ * POST /api/v1/vehicles/:id/verify-external
+ */
+export const verifyExternalVehicle = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const force = req.body?.force === true;
+
+  const result = await VehicleService.verifyExternal(id, force, req.body?.billerId);
+
+  // Nothing was fetched and nothing is stored: tell the caller to retry
+  // instead of returning an empty 200 that looks like a successful lookup.
+  if (!result.rc.ok && !result.fastag.ok && !result.cached) {
+    const skipped = result.rc.skipped && result.fastag.skipped;
+    const statusCode = skipped ? 503 : 502;
+    return res.status(statusCode).json(
+      new ApiResponse(statusCode, result, skipped ? 'Vehicle verification is not configured' : 'Vehicle verification failed')
+    );
+  }
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      result,
+      result.cached ? 'Stored vehicle verification returned' : 'Vehicle verification fetched successfully'
+    )
   );
 });
 

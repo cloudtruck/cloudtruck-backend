@@ -423,3 +423,18 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 - Admin logged out on page reload. The refresh response now includes the user profile (no password), as login does.
 - `seed-fresh.js` and `seed-organization.js` gave templates fewer permissions than `seed-role-templates.js`; all three now share the same baseline (`dashboard.view`, `notification.read`, `supplier.read`, `master-data.read`, `booking.read`).
 - Every admin reload counted against the login limit (5 per 5 minutes), so the 6th reload got a 429. `/auth/refresh-token` now uses `refreshLimiter` instead of `authLimiter`.
+
+### 2026-12-11 — DH BOSS vehicle verification: per-vehicle FASTag issuer, retryable failures, hidden RC payload
+
+#### Added
+- `src/config/dhboss.config.js`, `src/services/vehicleVerification.service.js`: DH BOSS RC (`rto_vehicle_info`) and FASTag (`fastag_details`) lookups with the soft-fail contract used by GST verification.
+- `POST /api/v1/vehicles/:id/verify-external` (staff/internal/super-admin + `vehicle.verify`): runs both lookups and stores the raw payloads on `Vehicle.externalVerification`, reused for 24h unless `force: true`.
+- `Vehicle.fastag.billerId`: the DH BOSS code of the bank that issued the tag. `verify-external` accepts `billerId` (14 chars, A–Z/0–9) and saves it on the vehicle.
+
+#### Changed
+- FASTag lookups use the vehicle's `fastag.billerId`, falling back to `DHBOSS_BILLER_ID`. A single env code only worked for tags from that bank.
+- Choosing a different issuer skips the 24h reuse, because it is a different lookup.
+- `Vehicle.externalVerification` is `select: false`: the raw RC carries owner name, address, chassis and engine numbers. Only `GET /vehicles/:id` for non-driver roles and `verify-external` load it.
+
+#### Fixed
+- If both lookups fail, nothing is stored. Before, a network error or a newly enabled feature kept returning the stored failure for 24h, and a failed forced re-fetch overwrote earlier good data.

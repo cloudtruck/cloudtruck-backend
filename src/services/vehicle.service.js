@@ -6,6 +6,8 @@ import AuditLog from '../models/auditLog.model.js';
 import ApiError from '../utils/ApiError.js';
 import { regexContains } from '../utils/escapeRegex.js';
 import NotificationService from './notification.service.js';
+import VehicleVerificationService from './vehicleVerification.service.js';
+import { DHBOSS_CONFIG } from '../config/dhboss.config.js';
 
 /**
  * Vehicle Service
@@ -195,10 +197,12 @@ class VehicleService {
   /**
    * Get vehicle by ID
    * @param {string} vehicleId - Vehicle ID
+   * @param {boolean} [includeExternal=false] - Include the raw RC/FASTag lookup (staff only)
    * @returns {Promise<Object>} Vehicle details
    */
-  static async getVehicleById(vehicleId) {
+  static async getVehicleById(vehicleId, includeExternal = false) {
     const vehicle = await Vehicle.findOne({ _id: vehicleId, isDeleted: false })
+      .select(includeExternal ? '+externalVerification' : '')
       .populate({ path: 'ownerRef.item', select: 'name phone licenseNumber displayName companyName' })
       .populate('currentDriver', 'name phone')
       .populate('currentBooking', 'bookingId status pickup drop')
@@ -837,6 +841,71 @@ class VehicleService {
     });
 
     return vehicle;
+  }
+
+  /**
+   * Fetch external RC + FASTag data for a vehicle (DH BOSS).
+   *
+   * Both lookups are billed per hit, so a stored result is reused until it is
+   * older than DHBOSS_CONFIG.cacheTtlMs unless `force` is set or the FASTag
+   * issuer changes. Only a lookup that found something is stored, so a failure
+   * can be retried at once and never overwrites earlier good data. This does
+   * not change verificationStatus — approval stays a staff decision.
+   *
+   * @param {string} vehicleId - Vehicle ID
+   * @param {boolean} force - Re-fetch even if a recent result exists
+   * @param {string} [billerId] - FASTag issuer biller code; remembered on the vehicle
+   * @returns {Promise<Object>} { vehicle, cached, rc, fastag }
+   */
+  static async verifyExternal(vehicleId, force = false, billerId) {
+    const vehicle = await Vehicle.findById(vehicleId).select('+externalVerification');
+
+    if (!vehicle) {
+      throw new ApiError(404, 'Vehicle not found');
+    }
+
+    const billerChanged = Boolean(billerId) && billerId !== vehicle.fastag?.billerId;
+    if (billerChanged) vehicle.fastag.billerId = billerId;
+
+    const stored = vehicle.externalVerification;
+    const isFresh =
+      Boolean(stored?.rc || stored?.fastag) &&
+      Date.now() - new Date(stored.fetchedAt).getTime() < DHBOSS_CONFIG.cacheTtlMs;
+
+    if (isFresh && !force && !billerChanged) {
+      const fromCache = (data, error) =>
+        data
+          ? { ok: true, cached: true, source: stored.source, fetchedAt: stored.fetchedAt, data }
+          : { ok: false, cached: true, source: stored.source, fetchedAt: stored.fetchedAt, error: error || 'Not available' };
+
+      return {
+        vehicle,
+        cached: true,
+        rc: fromCache(stored.rc, stored.errors?.rc),
+        fastag: fromCache(stored.fastag, stored.errors?.fastag)
+      };
+    }
+
+    const { rc, fastag } = await VehicleVerificationService.fetchVehicleData(
+      vehicle.vehicleNumber,
+      vehicle.fastag?.billerId
+    );
+
+    if (rc.ok || fastag.ok) {
+      vehicle.externalVerification = {
+        source: 'dhboss',
+        fetchedAt: new Date(),
+        rc: rc.ok ? rc.data : null,
+        fastag: fastag.ok ? fastag.data : null,
+        errors: {
+          ...(rc.ok ? {} : { rc: rc.error }),
+          ...(fastag.ok ? {} : { fastag: fastag.error })
+        }
+      };
+    }
+    await vehicle.save();
+
+    return { vehicle, cached: false, rc, fastag };
   }
 
   /**

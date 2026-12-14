@@ -180,6 +180,8 @@ const vehicleSchema = new mongoose.Schema(
       },
       tagId: String,
       provider: String,
+      // DH BOSS biller code of the issuing bank, required by the FASTag lookup
+      billerId: String,
       walletBalance: {
         type: Number,
         default: 0
@@ -209,6 +211,24 @@ const vehicleSchema = new mongoose.Schema(
       verifiedAt: Date,
       rejectionReason: String,
       remarks: String
+    },
+
+    // Third-party lookup result (DH BOSS RC + FASTag). Stored verbatim because
+    // the vendor response shape is owned by the vendor, not by this schema.
+    // Hidden by default: the RC payload carries owner name, address, chassis
+    // and engine numbers, so only staff reads opt in with +externalVerification.
+    externalVerification: {
+      type: new mongoose.Schema(
+        {
+          source: String,
+          fetchedAt: Date,
+          rc: { type: mongoose.Schema.Types.Mixed },
+          fastag: { type: mongoose.Schema.Types.Mixed },
+          errors: { type: mongoose.Schema.Types.Mixed }
+        },
+        { _id: false }
+      ),
+      select: false
     },
 
     // Current Assignment

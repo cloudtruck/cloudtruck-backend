@@ -597,9 +597,6 @@ bookingSchema.statics.getDashboardStats = async function (dateFrom, dateTo) {
 
 /* Instance methods */
 
-// Straight-line distance understates trucking routes; used only when Google routing is unavailable.
-const ROAD_DISTANCE_FACTOR = 1.25;
-
 // Compute and store estimatedDistance: road distance via Google Directions,
 // falling back to Haversine x ROAD_DISTANCE_FACTOR when routing is unavailable.
 bookingSchema.methods.calculateDistance = async function () {
@@ -607,14 +604,12 @@ bookingSchema.methods.calculateDistance = async function () {
   const [lon2, lat2] = this.drop?.location?.coordinates || [];
   if ([lat1, lon1, lat2, lon2].some((n) => typeof n !== 'number')) return 0;
 
-  const route = await LocationService.calculateRoute(
+  const { distanceKm } = await LocationService.roadDistance(
     { latitude: lat1, longitude: lon1 },
     { latitude: lat2, longitude: lon2 }
   );
-  const km = route?.distance?.value
-    ?? LocationService.calculateDistance(lat1, lon1, lat2, lon2) * ROAD_DISTANCE_FACTOR;
 
-  this.estimatedDistance = { value: Math.round(km * 10) / 10, calculatedAt: new Date() };
+  this.estimatedDistance = { value: Math.round(distanceKm * 10) / 10, calculatedAt: new Date() };
   return this.estimatedDistance.value;
 };
 

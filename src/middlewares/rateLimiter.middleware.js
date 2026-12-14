@@ -261,6 +261,21 @@ export const apiLimiter = rateLimit({
 });
 
 /**
+ * Rate estimate Rate Limiter
+ * Public endpoint that can spend a Google Directions call, so tighter than the
+ * global anonymous budget (100 vs 200 per 15 minutes) to bound that spend.
+ */
+export const estimateLimiter = rateLimit({
+  windowMs: envInt('RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000),
+  max: envInt('ESTIMATE_RATE_LIMIT', 100),
+  message: 'Too many estimates requested, please try again later',
+  keyGenerator,
+  skip: skipInTest,
+  handler,
+  store: createRedisStore('rl:estimate:')
+});
+
+/**
  * Tracking Rate Limiter
  * For GPS location updates from drivers
  * Higher limits as these are frequent

@@ -1,14 +1,9 @@
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import cityIndex from '../utils/cityIndex.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-// cities.json is an array of { name, state } objects
-const cities = JSON.parse(readFileSync(join(__dirname, '../utils/cities.json'), 'utf-8'));
+// Deduped { name, state } list; cities.json itself contains exact duplicate rows.
+const cities = cityIndex.list();
 
 // @desc    Search cities by name (min 2 chars)
 // @route   GET /api/v1/cities/search?q=

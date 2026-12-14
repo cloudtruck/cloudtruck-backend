@@ -11,8 +11,9 @@
  *                             charge types, document types, locations,
  *                             lanes, cost centers
  *   4. Market Rates         — indicative freight rates per lane + truck type
- *   5. Branches             — regional offices
- *   6. Account              — primary company bank account
+ *   5. Vehicle Rates        — ₹/km per truck type (input to /rate-estimates)
+ *   6. Branches             — regional offices
+ *   7. Account              — primary company bank account
  *
  * Does NOT touch: users, organizationSettings, refreshTokens,
  *                 or any transactional collection (bookings, drivers, …)
@@ -31,6 +32,7 @@ import MasterData    from '../models/masterData.model.js';
 import MarketRate    from '../models/marketRate.model.js';
 import Branch        from '../models/branch.model.js';
 import Account       from '../models/account.model.js';
+import { seedVehicleRates } from './seed-vehicle-rates.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const upsert = (Model, filter, data) =>
@@ -155,7 +157,7 @@ const PERMISSIONS = [
 ];
 
 async function seedPermissions() {
-  section('1 / 6  —  Permissions');
+  section('1 / 7  —  Permissions');
   let created = 0, updated = 0;
   for (const p of PERMISSIONS) {
     const existing = await Permission.findOne({ key: p.key });
@@ -421,7 +423,7 @@ for (const t of ROLE_TEMPLATES) {
 }
 
 async function seedRoleTemplates() {
-  section('2 / 6  —  Role Templates');
+  section('2 / 7  —  Role Templates');
 
   // Build permission key → ObjectId map
   const allPerms = await Permission.find({ isDeleted: false }).select('_id key').lean();
@@ -476,6 +478,7 @@ const MASTER_DATA = [
   { category: 'truck-type', key: 'container-20ft',  displayName: 'Container 20ft',  displayOrder: 12 },
   { category: 'truck-type', key: 'container-32ft',  displayName: 'Container 32ft',  displayOrder: 13 },
   { category: 'truck-type', key: 'container-40ft',  displayName: 'Container 40ft',  displayOrder: 14 },
+  { category: 'truck-type', key: '22ft-odc',        displayName: '22FT OPEN',       displayOrder: 15 },
 
   // ── Body Types (must match booking.model.js enum: open|closed|container|tanker|flatbed) ──
   { category: 'body-type', key: 'open',         displayName: 'Open',         displayOrder: 1 },
@@ -559,7 +562,7 @@ const MASTER_DATA = [
 ];
 
 async function seedMasterData() {
-  section('3 / 6  —  Master Data');
+  section('3 / 7  —  Master Data');
   await Promise.all(
     MASTER_DATA.map(item =>
       upsert(MasterData, { category: item.category, key: item.key }, item)
@@ -637,7 +640,7 @@ const MARKET_RATES = [
 ];
 
 async function seedMarketRates() {
-  section('4 / 6  —  Market Rates');
+  section('4 / 7  —  Market Rates');
   await Promise.all(
     MARKET_RATES.map(({ deltas, ...rate }) =>
       upsert(
@@ -651,7 +654,19 @@ async function seedMarketRates() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 5. BRANCHES
+// 5. VEHICLE RATES (₹/km — the input to GET /rate-estimates)
+// ══════════════════════════════════════════════════════════════════════════════
+async function seedVehicleRatesStep() {
+  section('5 / 7  —  Vehicle Rates');
+  const { created, skipped, unknown } = await seedVehicleRates();
+  console.log(`  ✅ Vehicle Rates — ${created.length} created, ${skipped.length} already set`);
+  if (unknown.length) {
+    console.log(`  ⚠️  No master data for: ${unknown.join(', ')}`);
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 6. BRANCHES
 // ══════════════════════════════════════════════════════════════════════════════
 const BRANCHES = [
   {
@@ -697,7 +712,7 @@ const BRANCHES = [
 ];
 
 async function seedBranches() {
-  section('5 / 6  —  Branches');
+  section('6 / 7  —  Branches');
   for (const b of BRANCHES) {
     await upsert(Branch, { branchCode: b.branchCode }, { ...b, isActive: true, isDeleted: false });
     console.log(`  ✅ Branch: ${b.branchCode} — ${b.branchName}`);
@@ -705,7 +720,7 @@ async function seedBranches() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 6. ACCOUNT (primary company bank account)
+// 7. ACCOUNT (primary company bank account)
 // ══════════════════════════════════════════════════════════════════════════════
 const PRIMARY_ACCOUNT = {
   accountNumber: '771305000395',
@@ -720,7 +735,7 @@ const PRIMARY_ACCOUNT = {
 };
 
 async function seedAccount() {
-  section('6 / 6  —  Company Bank Account');
+  section('7 / 7  —  Company Bank Account');
   const existing = await Account.findOne({ accountNumber: PRIMARY_ACCOUNT.accountNumber });
   if (existing) {
     console.log('  ℹ️  Primary account already exists — skipped');
@@ -748,6 +763,7 @@ const run = async () => {
   await seedRoleTemplates();
   await seedMasterData();
   await seedMarketRates();
+  await seedVehicleRatesStep();
   await seedBranches();
   await seedAccount();
 

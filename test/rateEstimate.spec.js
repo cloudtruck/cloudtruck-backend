@@ -1,0 +1,217 @@
+import { expect } from 'chai';
+import sinon from 'sinon';
+import request from 'supertest';
+import { startTestDB, stopTestDB, app } from './setup.js';
+import MasterData from '../src/models/masterData.model.js';
+import VehicleRate from '../src/models/vehicleRate.model.js';
+import CityDistance from '../src/models/cityDistance.model.js';
+import LocationService from '../src/services/location.service.js';
+import cityIndex from '../src/utils/cityIndex.js';
+
+const MUMBAI = { key: 'mumbai|maharashtra', name: 'Mumbai', state: 'Maharashtra', lat: 19.076, lng: 72.8777 };
+const DELHI = { key: 'delhi|delhi', name: 'Delhi', state: 'Delhi', lat: 28.7041, lng: 77.1025 };
+
+const PAIR_KEY = [MUMBAI.key, DELHI.key].sort().join('::');
+
+const stubCities = () => {
+  sinon.stub(cityIndex, 'resolve').callsFake((input) => {
+    const lowered = String(input).toLowerCase();
+    if (lowered.startsWith('mumbai')) return MUMBAI;
+    if (lowered.startsWith('delhi')) return DELHI;
+    return MUMBAI;
+  });
+};
+
+describe('City index', function () {
+  afterEach(() => sinon.restore());
+
+  it('maps Google spellings onto the names we hold', function () {
+    expect(cityIndex.resolve('Bengaluru').name).to.equal('Bangalore');
+    expect(cityIndex.resolve('Bombay').name).to.equal('Mumbai');
+  });
+
+  it('asks for the state when a name exists in two states', function () {
+    expect(() => cityIndex.resolve('Aurangabad')).to.throw(/Ambiguous city/);
+    expect(cityIndex.resolve('Aurangabad, Bihar').state).to.equal('Bihar');
+  });
+
+  it('returns a deduped city list', function () {
+    const cities = cityIndex.list();
+    const keys = new Set(cities.map((city) => `${city.name}|${city.state}`));
+    expect(keys.size).to.equal(cities.length);
+  });
+});
+
+describe('Rate estimates API (public)', function () {
+  before(async function () {
+    await startTestDB();
+  });
+
+  after(async function () {
+    await stopTestDB();
+  });
+
+  beforeEach(async function () {
+    await Promise.all([MasterData.deleteMany({}), VehicleRate.deleteMany({}), CityDistance.deleteMany({})]);
+    await MasterData.create([
+      { category: 'truck-type', key: 'tata-ace', displayName: 'Tata Ace', displayOrder: 1 },
+      { category: 'truck-type', key: '32ft-mxl', displayName: '32ft MXL', displayOrder: 2 }
+    ]);
+    await VehicleRate.create([
+      { truckType: '32ft-mxl', ratePerKm: 29 },
+      { truckType: 'tata-ace', ratePerKm: 15 }
+    ]);
+  });
+
+  afterEach(() => sinon.restore());
+
+  it('prices every configured truck type from one distance lookup', async function () {
+    stubCities();
+    const roadDistance = sinon
+      .stub(LocationService, 'roadDistance')
+      .resolves({ distanceKm: 1408.34, durationMinutes: 1560, source: 'google-directions' });
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.distanceKm).to.equal(1408.3);
+    expect(res.body.data.durationMinutes).to.equal(1560);
+    expect(res.body.data.distanceSource).to.equal('google-directions');
+    expect(res.body.data.estimates).to.have.length(2);
+
+    const big = res.body.data.estimates.find((row) => row.truckType === '32ft-mxl');
+    expect(big.displayName).to.equal('32ft MXL');
+    expect(big.estimatedFare).to.equal(Math.round(1408.3 * 29));
+
+    // One screen load, one Directions call — not one per truck type.
+    expect(roadDistance.calledOnce).to.equal(true);
+  });
+
+  it('serves a cached pair without calling Google again', async function () {
+    stubCities();
+    await CityDistance.create({
+      pairKey: PAIR_KEY,
+      fromCity: 'Mumbai',
+      toCity: 'Delhi',
+      distanceKm: 1408.3,
+      durationMinutes: 1560
+    });
+    const roadDistance = sinon.stub(LocationService, 'roadDistance');
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.distanceKm).to.equal(1408.3);
+    expect(res.body.data.distanceSource).to.equal('google-directions');
+    expect(roadDistance.called).to.equal(false);
+  });
+
+  it('stores a Google distance so the next request is cached', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({
+      distanceKm: 1408.34,
+      durationMinutes: 1560,
+      source: 'google-directions'
+    });
+
+    await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    const rows = await CityDistance.find({ pairKey: PAIR_KEY });
+    expect(rows).to.have.length(1);
+    expect(rows[0].fromCity).to.equal('Mumbai');
+  });
+
+  it('labels a Haversine fallback and never caches it', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({
+      distanceKm: 1600,
+      durationMinutes: null,
+      source: 'haversine-approx'
+    });
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.distanceSource).to.equal('haversine-approx');
+    expect(res.body.data.durationMinutes).to.equal(null);
+    expect(await CityDistance.countDocuments()).to.equal(0);
+  });
+
+  it('returns the single requested truck type', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({
+      distanceKm: 100,
+      durationMinutes: 120,
+      source: 'google-directions'
+    });
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi', truckType: 'tata-ace' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.estimates).to.have.length(1);
+    expect(res.body.data.estimates[0].truckType).to.equal('tata-ace');
+  });
+
+  it('404s a truck type with no rate before spending a Directions call', async function () {
+    stubCities();
+    const roadDistance = sinon.stub(LocationService, 'roadDistance');
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi', truckType: 'eicher-17ft' });
+
+    expect(res.status).to.equal(404);
+    expect(roadDistance.called).to.equal(false);
+  });
+
+  it('rejects the same pickup and drop city', async function () {
+    stubCities();
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'mumbai, maharashtra' });
+
+    expect(res.status).to.equal(400);
+  });
+
+  it('returns an empty estimate instead of a guessed fare when nothing is configured', async function () {
+    stubCities();
+    await VehicleRate.deleteMany({});
+    const roadDistance = sinon.stub(LocationService, 'roadDistance');
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.estimates).to.deep.equal([]);
+    expect(res.body.data.distanceKm).to.equal(null);
+    expect(roadDistance.called).to.equal(false);
+  });
+
+  it('requires both cities', async function () {
+    const res = await request(app).get('/api/v1/rate-estimates').query({ fromCity: 'Mumbai' });
+    expect(res.status).to.equal(400);
+  });
+
+  it('lists only truck types that have an active rate', async function () {
+    await VehicleRate.updateOne({ truckType: 'tata-ace' }, { isActive: false });
+
+    const res = await request(app).get('/api/v1/rate-estimates/truck-types');
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data).to.have.length(1);
+    expect(res.body.data[0].key).to.equal('32ft-mxl');
+    expect(res.body.data[0].displayName).to.equal('32ft MXL');
+  });
+});

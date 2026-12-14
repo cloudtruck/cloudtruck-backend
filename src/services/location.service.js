@@ -4,6 +4,9 @@ import logger from '../utils/logger.js';
 
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
 
+// Straight-line distance understates trucking routes; used only when Google routing is unavailable.
+export const ROAD_DISTANCE_FACTOR = 1.25;
+
 class LocationService {
   /**
    * Geocode address to coordinates
@@ -221,6 +224,42 @@ class LocationService {
         route: null
       };
     }
+  }
+
+  /**
+   * Road distance between two points, with the source reported so callers can label it.
+   *
+   * Unlike getDirections(), this never hides a fallback: getDirections returns raw
+   * straight-line kilometres when routing fails, which understates a trucking route by
+   * roughly 20% and would silently underquote a fare.
+   *
+   * @param {Object} origin - {latitude, longitude}
+   * @param {Object} destination - {latitude, longitude}
+   * @returns {Promise<{distanceKm: number, durationMinutes: number|null, source: 'google-directions'|'haversine-approx'}>}
+   */
+  static async roadDistance(origin, destination) {
+    const route = await this.calculateRoute(origin, destination);
+
+    if (route) {
+      return {
+        distanceKm: route.distance.value,
+        durationMinutes: route.duration?.value ?? null,
+        source: 'google-directions'
+      };
+    }
+
+    const straightLine = this.calculateDistance(
+      origin.latitude,
+      origin.longitude,
+      destination.latitude,
+      destination.longitude
+    );
+
+    return {
+      distanceKm: straightLine * ROAD_DISTANCE_FACTOR,
+      durationMinutes: null,
+      source: 'haversine-approx'
+    };
   }
 
   /**

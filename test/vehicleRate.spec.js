@@ -34,10 +34,11 @@ describe('Vehicle Rates API (super-admin only)', function () {
     const saved = await request(app)
       .put('/api/v1/vehicle-rates/32ft-mxl')
       .set('Authorization', superAdminAuth)
-      .send({ ratePerKm: 29 });
+      .send({ ratePerKm: 29, minimumFare: 11000 });
 
     expect(saved.status).to.equal(200);
     expect(saved.body.data.ratePerKm).to.equal(29);
+    expect(saved.body.data.minimumFare).to.equal(11000);
     expect(saved.body.data.isActive).to.equal(true);
 
     const list = await request(app).get('/api/v1/vehicle-rates').set('Authorization', superAdminAuth);
@@ -47,19 +48,22 @@ describe('Vehicle Rates API (super-admin only)', function () {
 
     const configured = rows.find((row) => row.truckType === '32ft-mxl');
     expect(configured.ratePerKm).to.equal(29);
+    expect(configured.minimumFare).to.equal(11000);
     expect(configured.displayName).to.equal('32ft MXL');
 
     // Unconfigured types are listed with a null rate so the CRM can show "Not configured".
     const unconfigured = rows.find((row) => row.truckType === 'tata-ace');
     expect(unconfigured.ratePerKm).to.equal(null);
+    expect(unconfigured.minimumFare).to.equal(null);
   });
 
   it('updates in place instead of creating a second document', async function () {
     await request(app)
       .put('/api/v1/vehicle-rates/32ft-mxl')
       .set('Authorization', superAdminAuth)
-      .send({ ratePerKm: 29 });
+      .send({ ratePerKm: 29, minimumFare: 11000 });
 
+    // No minimumFare in the second call: the configured floor must survive.
     await request(app)
       .put('/api/v1/vehicle-rates/32ft-mxl')
       .set('Authorization', superAdminAuth)
@@ -68,6 +72,7 @@ describe('Vehicle Rates API (super-admin only)', function () {
     const docs = await VehicleRate.find({ truckType: '32ft-mxl' });
     expect(docs).to.have.length(1);
     expect(docs[0].ratePerKm).to.equal(31);
+    expect(docs[0].minimumFare).to.equal(11000);
     expect(docs[0].isActive).to.equal(false);
   });
 
@@ -88,6 +93,14 @@ describe('Vehicle Rates API (super-admin only)', function () {
         .set('Authorization', superAdminAuth)
         .send({ ratePerKm });
       expect(res.status, `ratePerKm ${ratePerKm}`).to.equal(400);
+    }
+
+    for (const minimumFare of [-1, 100001]) {
+      const res = await request(app)
+        .put('/api/v1/vehicle-rates/32ft-mxl')
+        .set('Authorization', superAdminAuth)
+        .send({ ratePerKm: 29, minimumFare });
+      expect(res.status, `minimumFare ${minimumFare}`).to.equal(400);
     }
   });
 
@@ -118,12 +131,18 @@ describe('Vehicle Rates API (super-admin only)', function () {
 
     it('never overwrites a rate the super admin already set', async function () {
       await VehicleRate.create({ truckType: '32ft-mxl', ratePerKm: 99 });
+      // Rows that predate the floor have no minimumFare field at all.
+      await VehicleRate.updateOne({ truckType: '32ft-mxl' }, { $unset: { minimumFare: 1 } });
 
       const { created, skipped } = await seedVehicleRates();
 
       expect(created).to.deep.equal(['tata-ace']);
       expect(skipped).to.deep.equal(['32ft-mxl']);
-      expect((await VehicleRate.findOne({ truckType: '32ft-mxl' })).ratePerKm).to.equal(99);
+
+      const existing = await VehicleRate.findOne({ truckType: '32ft-mxl' });
+      expect(existing.ratePerKm).to.equal(99);
+      // The floor is filled in because the field was absent, not edited.
+      expect(existing.minimumFare).to.equal(11000);
     });
   });
 });

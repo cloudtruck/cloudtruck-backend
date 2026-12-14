@@ -58,7 +58,7 @@ describe('Rate estimates API (public)', function () {
       { category: 'truck-type', key: '32ft-mxl', displayName: '32ft MXL', displayOrder: 2 }
     ]);
     await VehicleRate.create([
-      { truckType: '32ft-mxl', ratePerKm: 29 },
+      { truckType: '32ft-mxl', ratePerKm: 29, minimumFare: 11000 },
       { truckType: 'tata-ace', ratePerKm: 15 }
     ]);
   });
@@ -87,6 +87,31 @@ describe('Rate estimates API (public)', function () {
 
     // One screen load, one Directions call — not one per truck type.
     expect(roadDistance.calledOnce).to.equal(true);
+  });
+
+  it('floors a short haul at the configured minimum instead of underquoting', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({
+      distanceKm: 150,
+      durationMinutes: 210,
+      source: 'google-directions'
+    });
+
+    // 150 km x ₹29 = ₹4,350, under the ₹11,000 floor.
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi', truckType: '32ft-mxl' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.estimates[0].estimatedFare).to.equal(11000);
+    expect(res.body.data.estimates[0].minimumFare).to.equal(11000);
+
+    // A type with no floor still prices at distance x rate.
+    const ace = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi', truckType: 'tata-ace' });
+
+    expect(ace.body.data.estimates[0].estimatedFare).to.equal(Math.round(150 * 15));
   });
 
   it('serves a cached pair without calling Google again', async function () {
@@ -213,5 +238,7 @@ describe('Rate estimates API (public)', function () {
     expect(res.body.data).to.have.length(1);
     expect(res.body.data[0].key).to.equal('32ft-mxl');
     expect(res.body.data[0].displayName).to.equal('32ft MXL');
+    // The picker needs the floor too, so it can show "₹29/km · min ₹11,000".
+    expect(res.body.data[0].minimumFare).to.equal(11000);
   });
 });

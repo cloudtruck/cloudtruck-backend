@@ -41,6 +41,7 @@ class VehicleRateService {
         displayOrder: type.displayOrder,
         masterDataActive: type.isActive,
         ratePerKm: rate?.ratePerKm ?? null,
+        minimumFare: rate?.minimumFare ?? null,
         isActive: rate?.isActive ?? false,
         updatedBy: rate?.updatedBy ?? null,
         updatedAt: rate?.updatedAt ?? null
@@ -48,13 +49,18 @@ class VehicleRateService {
     });
   }
 
-  static async upsert(truckType, { ratePerKm, isActive = true }, userId) {
+  static async upsert(truckType, { ratePerKm, minimumFare, isActive = true }, userId) {
     await this.assertTruckTypeExists(truckType);
+
+    const update = { ratePerKm, isActive, updatedBy: userId };
+    // Omitted means "leave the floor alone", so a caller that predates the field
+    // cannot wipe a configured minimum.
+    if (minimumFare !== undefined) update.minimumFare = minimumFare;
 
     return VehicleRate.findOneAndUpdate(
       { truckType },
       {
-        $set: { ratePerKm, isActive, updatedBy: userId },
+        $set: update,
         $setOnInsert: { createdBy: userId }
       },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }

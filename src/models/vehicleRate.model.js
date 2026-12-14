@@ -22,6 +22,17 @@ const vehicleRateSchema = new mongoose.Schema(
       min: 1,
       max: 500
     },
+    // Fare floor in ₹, not an addend: a trip is billed at max(km x ratePerKm, this).
+    // The first stretch of any trip is fixed cost (driver reporting, empty run), so
+    // distance alone underquotes short hauls — Mumbai→Pune at ₹24/km came to ₹3,600
+    // against ₹8,500 in MarketRate. 0 means "no floor" and is the default for rows
+    // created before this field existed.
+    minimumFare: {
+      type: Number,
+      min: 0,
+      max: 100000,
+      default: 0
+    },
     isActive: {
       type: Boolean,
       default: true

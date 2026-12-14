@@ -32,7 +32,9 @@ class RateEstimateService {
       .map((rate) => ({
         truckType: rate.truckType,
         displayName: nameByKey.get(rate.truckType),
-        ratePerKm: rate.ratePerKm
+        ratePerKm: rate.ratePerKm,
+        // Rows written before the floor existed have no field; 0 keeps their pricing.
+        minimumFare: rate.minimumFare ?? 0
       }));
   }
 
@@ -42,7 +44,8 @@ class RateEstimateService {
     return rates.map((rate) => ({
       key: rate.truckType,
       displayName: rate.displayName,
-      ratePerKm: rate.ratePerKm
+      ratePerKm: rate.ratePerKm,
+      minimumFare: rate.minimumFare
     }));
   }
 
@@ -141,7 +144,10 @@ class RateEstimateService {
         truckType: rate.truckType,
         displayName: rate.displayName,
         ratePerKm: rate.ratePerKm,
-        estimatedFare: Math.round(distanceKm * rate.ratePerKm)
+        minimumFare: rate.minimumFare,
+        // A floor, not a base fare: long hauls stay exactly distance x rate, so the
+        // seeded ₹/km (anchored to MarketRate long-haul prices) does not drift.
+        estimatedFare: Math.max(Math.round(distanceKm * rate.ratePerKm), rate.minimumFare)
       }))
     };
   }

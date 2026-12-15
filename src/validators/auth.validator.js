@@ -153,6 +153,12 @@ export const updateLanguageSchema = z.object({
   })
 });
 
+export const updateFcmTokenSchema = z.object({
+  body: z.object({
+    fcmToken: z.string().trim().min(10).max(4096)
+  })
+});
+
 export const userIdParamSchema = z.object({
   params: z.object({
     userId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid user ID format')

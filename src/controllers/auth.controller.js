@@ -265,3 +265,15 @@ export const updateLanguage = asyncHandler(async (req, res) => {
     new ApiResponse(200, { preferredLanguage: language }, 'Language updated successfully')
   );
 });
+
+/**
+ * Update device FCM push token
+ * PATCH /api/v1/auth/fcm-token
+ */
+export const updateFcmToken = asyncHandler(async (req, res) => {
+  await AuthService.updateFcmToken(req.user._id, req.body.fcmToken);
+
+  return res.status(200).json(
+    new ApiResponse(200, null, 'FCM token updated successfully')
+  );
+});

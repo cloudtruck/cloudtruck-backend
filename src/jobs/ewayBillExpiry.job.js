@@ -86,7 +86,7 @@ class EwayBillExpiryJob {
             }
           }
         })
-        .populate('createdBy', 'name email phone department')
+        .populate('createdBy', 'name email phone department user')
         .lean();
 
       if (expiringBills.length === 0) {
@@ -182,9 +182,9 @@ class EwayBillExpiryJob {
       const staffNotificationMessage = `E-way Bill ${bill.ewayBillNumber} for booking ${booking?.bookingId || 'N/A'} expires on ${formattedExpiryDate}. Customer: ${customer?.companyName || 'N/A'}. Please follow up for validity extension.`;
 
       // Notify the staff member who created the bill
-      if (createdByStaff?._id) {
+      if (createdByStaff?.user) {
         await NotificationService.sendNotification({
-          recipient: createdByStaff._id,
+          recipient: createdByStaff.user,
           type: 'eway_bill_expiry',
           title: 'E-way Bill Expiry Alert',
           message: staffNotificationMessage,
@@ -202,7 +202,7 @@ class EwayBillExpiryJob {
 
       // Notify operations team (staff with department = 'operations')
       for (const staff of operationsStaff) {
-        if (staff.user && staff.user.toString() !== createdByStaff?._id?.toString()) {
+        if (staff.user && staff.user.toString() !== createdByStaff?.user?.toString()) {
           await NotificationService.sendNotification({
             recipient: staff.user,
             type: 'eway_bill_expiry',

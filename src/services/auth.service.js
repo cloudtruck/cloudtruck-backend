@@ -509,7 +509,20 @@ class AuthService {
       }
     }
 
+    // A cleared push token stops notifications reaching a logged-out device
+    await User.findByIdAndUpdate(userId, { $unset: { fcmToken: 1 } });
     // Could also add user to a blacklist here if needed
+  }
+
+  /**
+   * Store the device FCM token on a user. A device token belongs to one user,
+   * so it is removed from any other user first.
+   * @param {string} userId
+   * @param {string} fcmToken
+   */
+  static async updateFcmToken(userId, fcmToken) {
+    await User.updateMany({ _id: { $ne: userId }, fcmToken }, { $unset: { fcmToken: 1 } });
+    await User.findByIdAndUpdate(userId, { fcmToken });
   }
 
   /**
@@ -529,6 +542,7 @@ class AuthService {
         }
       }
     );
+    await User.findByIdAndUpdate(userId, { $unset: { fcmToken: 1 } });
   }
 
   /**

@@ -149,7 +149,7 @@ class NotificationService {
     };
 
     try {
-      const response = await admin.messaging().sendMulticast(message);
+      const response = await admin.messaging().sendEachForMulticast(message);
       logger.info(`Multicast notification sent to ${tokens.length} users:`, { successCount: response.successCount, failureCount: response.failureCount });
     } catch (error) {
       logger.error('Failed to send multicast notification:', error);

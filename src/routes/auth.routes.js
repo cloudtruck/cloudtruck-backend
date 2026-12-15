@@ -15,6 +15,7 @@ import {
   resetPasswordSchema,
   consumePasswordResetSchema,
   updateLanguageSchema,
+  updateFcmTokenSchema,
   userIdParamSchema
 } from '../validators/auth.validator.js';
 
@@ -35,6 +36,7 @@ router.post('/logout-all', verifyJWT, authController.logoutAllDevices);
 router.post('/change-password', verifyJWT, validate(changePasswordSchema), authController.changePassword);
 router.get('/me', verifyJWT, authController.getCurrentUser);
 router.patch('/language', verifyJWT, validate(updateLanguageSchema), authController.updateLanguage);
+router.patch('/fcm-token', verifyJWT, validate(updateFcmTokenSchema), authController.updateFcmToken);
 
 // Staff/Admin only routes
 router.post(

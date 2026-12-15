@@ -7,6 +7,15 @@ import cityIndex from '../utils/cityIndex.js';
 
 const round1 = (value) => Math.round(value * 10) / 10;
 
+// Display fields for a truck type. Missing values are null so the keys always exist.
+const specsOf = (type) => ({
+  imageUrl: type.imageUrl ?? null,
+  capacityKg: type.metadata?.capacityKg ?? null,
+  lengthFt: type.metadata?.lengthFt ?? null,
+  bodyType: type.metadata?.bodyType ?? null,
+  displayOrder: type.displayOrder ?? 0
+});
+
 class RateEstimateService {
   /**
    * Rates that can actually be quoted, joined with their display names.
@@ -25,17 +34,33 @@ class RateEstimateService {
       .sort({ displayOrder: 1 })
       .lean();
 
-    const nameByKey = new Map(types.map((type) => [type.key, type.displayName]));
+    const typeByKey = new Map(types.map((type) => [type.key, type]));
 
     return rates
-      .filter((rate) => nameByKey.has(rate.truckType))
+      .filter((rate) => typeByKey.has(rate.truckType))
       .map((rate) => ({
         truckType: rate.truckType,
-        displayName: nameByKey.get(rate.truckType),
+        displayName: typeByKey.get(rate.truckType).displayName,
         ratePerKm: rate.ratePerKm,
         // Rows written before the floor existed have no field; 0 keeps their pricing.
-        minimumFare: rate.minimumFare ?? 0
+        minimumFare: rate.minimumFare ?? 0,
+        ...specsOf(typeByKey.get(rate.truckType))
       }));
+  }
+
+  /** Active truck types that have no quotable rate, for "Get quote" cards. */
+  static async unpricedTypes(pricedKeys) {
+    const types = await MasterData.find({
+      category: 'truck-type',
+      isActive: true,
+      isDeleted: false
+    })
+      .sort({ displayOrder: 1 })
+      .lean();
+
+    return types
+      .filter((type) => !pricedKeys.has(type.key))
+      .map((type) => ({ truckType: type.key, displayName: type.displayName, ...specsOf(type) }));
   }
 
   /** Truck types a customer can pick for a quote. */
@@ -116,6 +141,9 @@ class RateEstimateService {
     }
 
     const calculatedAt = new Date().toISOString();
+    const pricedKeys = new Set(rates.map((rate) => rate.truckType));
+    // A single-type request is a fare lookup, not a catalogue, so it carries no unpriced list.
+    const unpriced = truckType ? [] : await this.unpricedTypes(pricedKeys);
 
     // Nothing is priced, so do not spend a Directions call to describe it.
     if (!rates.length) {
@@ -126,7 +154,8 @@ class RateEstimateService {
         durationMinutes: null,
         distanceSource: null,
         calculatedAt,
-        estimates: []
+        estimates: [],
+        unpriced
       };
     }
 
@@ -147,8 +176,14 @@ class RateEstimateService {
         minimumFare: rate.minimumFare,
         // A floor, not a base fare: long hauls stay exactly distance x rate, so the
         // seeded ₹/km (anchored to MarketRate long-haul prices) does not drift.
-        estimatedFare: Math.max(Math.round(distanceKm * rate.ratePerKm), rate.minimumFare)
-      }))
+        estimatedFare: Math.max(Math.round(distanceKm * rate.ratePerKm), rate.minimumFare),
+        imageUrl: rate.imageUrl,
+        capacityKg: rate.capacityKg,
+        lengthFt: rate.lengthFt,
+        bodyType: rate.bodyType,
+        displayOrder: rate.displayOrder
+      })),
+      unpriced
     };
   }
 }

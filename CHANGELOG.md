@@ -2,7 +2,27 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
-### 2026-12-07 — internal role: remove permission bypass (migration step 3)
+### 2026-12-15 — Google Maps server key, single REQUEST_DENIED warning, and truckType validation tests
+
+#### Changed
+- `src/services/location.service.js`: read `GOOGLE_MAPS_SERVER_KEY` at call time with fallback to `GOOGLE_MAPS_API_KEY` and existing Haversine fallback; log `REQUEST_DENIED` warning once via `warnDirectionsDeniedOnce()` (with `resetDirectionsWarning()` for tests).
+- `README.md`: documented `GOOGLE_MAPS_SERVER_KEY` (IP/API-restricted for server-side calls).
+
+#### Added
+- `.env.example`: added environment variable template including `GOOGLE_MAPS_SERVER_KEY` (untracked due to `.gitignore` `.env.*`).
+- `test/location.roadDistance.spec.js`: 6 Mocha tests covering Google Directions success (`google-directions` + `durationMinutes`), server-key preference/fallback, missing-key and HTTP-error Haversine fallbacks, and single-warning `REQUEST_DENIED`.
+- `test/booking.truckType.spec.js`: 4 Mocha tests confirming `createBookingSchema` rejects missing, empty, and null `truckType`.
+
+### 2026-12-15 — route-first booking: unpriced truck types, specs, city coordinates
+
+#### Added
+- `src/scripts/seed-truck-specs.js` and `npm run seed:truck-specs`: sets `metadata.capacityKg`, `metadata.lengthFt`, `metadata.bodyType` on truck-type rows by key (dotted `$set`, other metadata kept, idempotent). Values are standard figures pending ops confirmation. Not run.
+- `GET /rate-estimates` response: `unpriced` array of active truck types with no quotable rate (`truckType`, `displayName`, `imageUrl`, `capacityKg`, `lengthFt`, `bodyType`, `displayOrder`). Empty when `truckType` is given.
+- Tests: `test/city.search.spec.js`, `test/truckSpecs.seed.spec.js`, and new cases in `test/rateEstimate.spec.js`.
+
+#### Changed
+- `src/services/rateEstimate.service.js`: each `estimates[]` entry also carries `imageUrl`, `capacityKg`, `lengthFt`, `bodyType`, `displayOrder` (null when unset). Existing fields unchanged.
+- `src/utils/cityIndex.js` `list()` and `GET /cities`, `GET /cities/search`: entries now include `lat` and `lng` (null when unknown).
 
 #### Changed
 - `src/middlewares/requirePermission.js`: `requirePermission`, `requireAnyPermission`, `requireAllPermissions` no longer let `internal` through. Internal users are checked like staff.

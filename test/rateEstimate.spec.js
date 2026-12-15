@@ -241,4 +241,109 @@ describe('Rate estimates API (public)', function () {
     // The picker needs the floor too, so it can show "₹29/km · min ₹11,000".
     expect(res.body.data[0].minimumFare).to.equal(11000);
   });
+
+  it('lists active truck types without a rate as unpriced, skipping inactive and deleted ones', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({ distanceKm: 100, durationMinutes: 120, source: 'google-directions' });
+    await MasterData.create([
+      {
+        category: 'truck-type',
+        key: 'eicher-17ft',
+        displayName: 'Eicher 17ft',
+        displayOrder: 3,
+        metadata: { capacityKg: 5000, lengthFt: 17, bodyType: 'closed' }
+      },
+      { category: 'truck-type', key: 'old-type', displayName: 'Old', displayOrder: 4, isActive: false },
+      { category: 'truck-type', key: 'gone-type', displayName: 'Gone', displayOrder: 5, isDeleted: true }
+    ]);
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.unpriced).to.have.length(1);
+    expect(res.body.data.unpriced[0]).to.include({
+      truckType: 'eicher-17ft',
+      displayName: 'Eicher 17ft',
+      capacityKg: 5000,
+      lengthFt: 17,
+      bodyType: 'closed',
+      displayOrder: 3
+    });
+    expect(res.body.data.unpriced[0]).to.have.property('imageUrl', null);
+  });
+
+  it('treats a truck type whose rate is switched off as unpriced', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({ distanceKm: 100, durationMinutes: 120, source: 'google-directions' });
+    await VehicleRate.updateOne({ truckType: 'tata-ace' }, { isActive: false });
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.body.data.unpriced.map((row) => row.truckType)).to.deep.equal(['tata-ace']);
+  });
+
+  it('gives each estimate its image and specs, with null when they are missing', async function () {
+    stubCities();
+    await MasterData.updateOne(
+      { key: '32ft-mxl' },
+      {
+        imageUrl: 'https://cdn.example.com/32ft-mxl.png',
+        'metadata.capacityKg': 15000,
+        'metadata.lengthFt': 32,
+        'metadata.bodyType': 'container'
+      }
+    );
+    sinon.stub(LocationService, 'roadDistance').resolves({ distanceKm: 1408.34, durationMinutes: 1560, source: 'google-directions' });
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    const big = res.body.data.estimates.find((row) => row.truckType === '32ft-mxl');
+    expect(big).to.include({
+      imageUrl: 'https://cdn.example.com/32ft-mxl.png',
+      capacityKg: 15000,
+      lengthFt: 32,
+      bodyType: 'container',
+      displayOrder: 2
+    });
+
+    const ace = res.body.data.estimates.find((row) => row.truckType === 'tata-ace');
+    expect(ace).to.have.property('imageUrl', null);
+    expect(ace).to.have.property('capacityKg', null);
+    expect(ace).to.have.property('lengthFt', null);
+    expect(ace).to.have.property('bodyType', null);
+  });
+
+  it('still lists unpriced truck types when nothing is priced, without a Directions call', async function () {
+    stubCities();
+    await VehicleRate.deleteMany({});
+    const roadDistance = sinon.stub(LocationService, 'roadDistance');
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.estimates).to.deep.equal([]);
+    expect(res.body.data.unpriced.map((row) => row.truckType)).to.deep.equal(['tata-ace', '32ft-mxl']);
+    expect(roadDistance.called).to.equal(false);
+  });
+
+  it('returns an empty unpriced list when a single truck type is requested', async function () {
+    stubCities();
+    sinon.stub(LocationService, 'roadDistance').resolves({ distanceKm: 100, durationMinutes: 120, source: 'google-directions' });
+    await MasterData.create({ category: 'truck-type', key: 'eicher-17ft', displayName: 'Eicher 17ft', displayOrder: 3 });
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Delhi, Delhi', truckType: 'tata-ace' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.unpriced).to.deep.equal([]);
+  });
 });

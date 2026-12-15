@@ -2,7 +2,18 @@ import axios from 'axios';
 import ApiError from '../utils/ApiError.js';
 import logger from '../utils/logger.js';
 
-const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
+// Prefer an IP/API-restricted server key for backend HTTP calls; fall back to GOOGLE_MAPS_API_KEY.
+const getGoogleMapsServerKey = () => process.env.GOOGLE_MAPS_SERVER_KEY || process.env.GOOGLE_MAPS_API_KEY;
+let directionsDeniedWarned = false;
+
+const warnDirectionsDeniedOnce = (errorMessage) => {
+  if (directionsDeniedWarned) return;
+  directionsDeniedWarned = true;
+  logger.warn(
+    'Google Directions API returned REQUEST_DENIED; configure an IP/API-restricted GOOGLE_MAPS_SERVER_KEY (HTTP-referrer-restricted keys fail on server requests). Falling back to Haversine.',
+    { errorMessage }
+  );
+};
 
 // Straight-line distance understates trucking routes; used only when Google routing is unavailable.
 export const ROAD_DISTANCE_FACTOR = 1.25;
@@ -14,7 +25,7 @@ class LocationService {
    * @returns {Promise<Object>} - {latitude, longitude, formattedAddress}
    */
   static async geocodeAddress(address) {
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+    const apiKey = getGoogleMapsServerKey();
     if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       return null;
@@ -53,7 +64,7 @@ class LocationService {
    * @returns {Promise<Object>} - {polyline, distance, duration}
    */
   static async calculateRoute(origin, destination) {
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+    const apiKey = getGoogleMapsServerKey();
     if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       return null;
@@ -68,7 +79,7 @@ class LocationService {
         }
       });
 
-      if (response.data.status === 'OK' && response.data.routes.length > 0) {
+      if (response.data.status === 'OK' && response.data.routes?.length > 0) {
         const route = response.data.routes[0];
         const leg = route.legs[0];
         return {
@@ -82,6 +93,11 @@ class LocationService {
             value: leg.duration.value / 60 // minutes
           }
         };
+      }
+
+      if (response.data.status === 'REQUEST_DENIED') {
+        warnDirectionsDeniedOnce(response.data.error_message);
+        return null;
       }
 
       logger.warn('Route calculation failed:', { status: response.data.status });
@@ -99,7 +115,7 @@ class LocationService {
    * @returns {Promise<Object>} - {formattedAddress, city, state, country}
    */
   static async reverseGeocode(latitude, longitude) {
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+    const apiKey = getGoogleMapsServerKey();
     if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       return null;
@@ -175,7 +191,8 @@ class LocationService {
    * @returns {Promise<Object>} - {distance, duration, route}
    */
   static async getDirections(origin, destination) {
-    if (!GOOGLE_MAPS_API_KEY) {
+    const apiKey = getGoogleMapsServerKey();
+    if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       // Fallback to Haversine distance
       const distance = this.calculateDistance(origin.latitude, origin.longitude, destination.latitude, destination.longitude);
@@ -191,12 +208,12 @@ class LocationService {
         params: {
           origin: `${origin.latitude},${origin.longitude}`,
           destination: `${destination.latitude},${destination.longitude}`,
-          key: GOOGLE_MAPS_API_KEY,
+          key: apiKey,
           mode: 'driving'
         }
       });
 
-      if (response.data.status === 'OK' && response.data.routes.length > 0) {
+      if (response.data.status === 'OK' && response.data.routes?.length > 0) {
         const route = response.data.routes[0];
         const leg = route.legs[0];
 
@@ -207,7 +224,11 @@ class LocationService {
         };
       }
 
-      logger.warn('Directions API failed:', { status: response.data.status });
+      if (response.data.status === 'REQUEST_DENIED') {
+        warnDirectionsDeniedOnce(response.data.error_message);
+      } else {
+        logger.warn('Directions API failed:', { status: response.data.status });
+      }
       // Fallback to Haversine
       const distance = this.calculateDistance(origin.latitude, origin.longitude, destination.latitude, destination.longitude);
       return {
@@ -263,6 +284,13 @@ class LocationService {
   }
 
   /**
+   * Reset the one-time REQUEST_DENIED warning flag (primarily for tests).
+   */
+  static resetDirectionsWarning() {
+    directionsDeniedWarned = false;
+  }
+
+  /**
    * Validate coordinates
    * @param {Number} latitude
    * @param {Number} longitude
@@ -288,7 +316,8 @@ class LocationService {
    * @returns {Promise<Array>}
    */
   static async findNearbyPlaces(latitude, longitude, radius, type) {
-    if (!GOOGLE_MAPS_API_KEY) {
+    const apiKey = getGoogleMapsServerKey();
+    if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       return [];
     }
@@ -299,7 +328,7 @@ class LocationService {
           location: `${latitude},${longitude}`,
           radius: radius * 1000, // Convert to meters
           type,
-          key: GOOGLE_MAPS_API_KEY
+          key: apiKey
         }
       });
 
@@ -329,7 +358,8 @@ class LocationService {
    * @returns {Promise<Array>}
    */
   static async getPlaceAutocompleteSuggestions(input, location = null) {
-    if (!GOOGLE_MAPS_API_KEY) {
+    const apiKey = getGoogleMapsServerKey();
+    if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       return [];
     }
@@ -337,7 +367,7 @@ class LocationService {
     try {
       const params = {
         input,
-        key: GOOGLE_MAPS_API_KEY,
+        key: apiKey,
         components: 'country:in' // Restrict to India
       };
 
@@ -373,7 +403,8 @@ class LocationService {
    * @returns {Promise<Object>}
    */
   static async getPlaceDetails(placeId) {
-    if (!GOOGLE_MAPS_API_KEY) {
+    const apiKey = getGoogleMapsServerKey();
+    if (!apiKey) {
       logger.warn('Google Maps API key not configured');
       return null;
     }
@@ -382,7 +413,7 @@ class LocationService {
       const response = await axios.get('https://maps.googleapis.com/maps/api/place/details/json', {
         params: {
           place_id: placeId,
-          key: GOOGLE_MAPS_API_KEY
+          key: apiKey
         }
       });
 

@@ -60,9 +60,14 @@ for (const entry of ENTRIES.values()) {
 }
 
 export const cityIndex = {
-  /** Deduped reference list for the city pickers. */
+  /** Deduped reference list for the city pickers, with coordinates (null when unknown). */
   list() {
-    return [...ENTRIES.values()].map(({ name, state }) => ({ name, state }));
+    return [...ENTRIES.values()].map(({ name, state, lat, lng }) => ({
+      name,
+      state,
+      lat: lat ?? null,
+      lng: lng ?? null
+    }));
   },
 
   /**

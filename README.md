@@ -146,6 +146,8 @@ PHONEPE_API_URL=https://api-preprod.phonepe.com/apis/pg-sandbox
 
 # Google Maps (optional — geocoding & routing)
 GOOGLE_MAPS_API_KEY=your-key
+# Server-side Directions/Geocoding API calls (IP/API-restricted, NOT HTTP-referrer-restricted; falls back to GOOGLE_MAPS_API_KEY)
+GOOGLE_MAPS_SERVER_KEY=your-server-key
 
 # Rate limiting (optional — defaults shown)
 RATE_LIMIT_WINDOW_MS=900000

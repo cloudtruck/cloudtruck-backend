@@ -458,3 +458,18 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Fixed
 - If both lookups fail, nothing is stored. Before, a network error or a newly enabled feature kept returning the stored failure for 24h, and a failed forced re-fetch overwrote earlier good data.
+
+### 2026-12-16 — Suppliers can update trip status; ownership check on status updates
+
+#### Fixed
+- `PATCH /api/v1/bookings/:id/status` returned 403 for suppliers in the driver app. `supplier` is now in the route's role list (`src/routes/booking.routes.js`).
+- `BookingService.updateStatus` did not check ownership, so any driver could move any booking. Drivers now go through `assertBookingAccess` (assigned driver, or their individual-supplier trips). Suppliers may move only trips booked to them (`supplierEntity`, new `isBookedSupplier` in `src/utils/bookingAccess.js`); a supplier whose truck or driver serves another company's trip cannot move it.
+- Drivers and suppliers can no longer set `cancelled` through the status route (403). Cancelling stays with `POST /:id/cancel` (owning customer, or staff with `booking.cancel`).
+
+#### Changed
+- The status route's permission guard now applies only to staff/internal (`requireForBackOffice('booking', 'update')`). Drivers and suppliers are checked by ownership in the service, so suppliers get no role-wide `booking:update`.
+- `requireBookingManageForBackOffice` became `requireForBackOffice(resource, action)`; express-interest uses `requireForBackOffice('booking', 'manage')` with the same behaviour.
+- `BookingService.updateStatus(bookingId, newStatus, user, metadata)` takes the requester (`req.user`) instead of a user id.
+
+#### Added
+- `test/booking.updateStatusAccess.spec.js`: own supplier, assigned driver and staff with `booking.update` allowed; other supplier, a supplier whose driver is on another company's trip, an unassigned driver and staff without `booking.update` get 403; own supplier and driver cannot cancel.

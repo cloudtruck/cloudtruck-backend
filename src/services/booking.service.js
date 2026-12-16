@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
 import Supplier from '../models/supplier.model.js';
-import { assertBookingAccess, assertBookingReadable, isOpenIndentFor } from '../utils/bookingAccess.js';
+import { assertBookingAccess, assertBookingReadable, isBookedSupplier, isOpenIndentFor } from '../utils/bookingAccess.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
 import { escapeRegex } from '../utils/escapeRegex.js';
 import Vehicle from '../models/vehicle.model.js';
@@ -792,11 +792,11 @@ class BookingService {
    * Update booking status
    * @param {string} bookingId - Booking ID
    * @param {string} newStatus - New status
-   * @param {string} userId - User ID performing update
+   * @param {{ _id: any, role: string }} user - Authenticated requester (req.user)
    * @param {Object} metadata - Additional metadata
    * @returns {Promise<Object>} Updated booking
    */
-  static async updateStatus(bookingId, newStatus, userId, metadata = {}) {
+  static async updateStatus(bookingId, newStatus, user, metadata = {}) {
     const booking = await Booking.findOne({
       $or: [{ _id: bookingId }, { bookingId }],
       isDeleted: false
@@ -804,6 +804,18 @@ class BookingService {
 
     if (!booking) {
       throw new ApiError(404, 'Booking not found');
+    }
+
+    // Drivers move their own trips; suppliers only trips booked to them. Staff are gated by permission at the route.
+    if (user.role === 'driver') {
+      await assertBookingAccess(user, booking);
+    } else if (user.role === 'supplier' && !(await isBookedSupplier(user, booking))) {
+      throw new ApiError(403, 'Access denied');
+    }
+
+    // Cancelling has its own rule (POST /:id/cancel): drivers and suppliers may not cancel.
+    if (newStatus === 'cancelled' && ['driver', 'supplier'].includes(user.role)) {
+      throw new ApiError(403, 'Access denied - Drivers and suppliers cannot cancel a booking');
     }
 
     // Validate status transition
@@ -836,7 +848,7 @@ class BookingService {
     booking.status = newStatus;
     booking.statusHistory.push({
       status: newStatus,
-      updatedBy: userId,
+      updatedBy: user._id,
       timestamp: new Date(),
       notes: metadata.note
     });
@@ -1039,7 +1051,7 @@ class BookingService {
 
     // Audit log
     await AuditLog.create({
-      user: userId,
+      user: user._id,
       action: 'UPDATE_BOOKING_STATUS',
       entityType: 'booking',
       entityId: booking._id,

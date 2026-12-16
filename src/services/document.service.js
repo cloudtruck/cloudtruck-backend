@@ -441,7 +441,7 @@ class DocumentService {
     const booking = await Booking.findById(bookingId);
     if (!booking) throw new ApiError(404, 'Booking not found');
 
-    if (!['loaded', 'in-transit', 'reached-destination', 'delivered'].includes(booking.status)) {
+    if (!['loaded', 'in-transit', 'reached-destination', 'unloading', 'delivered'].includes(booking.status)) {
       throw new ApiError(400, 'Loading images can only be uploaded after loading');
     }
 

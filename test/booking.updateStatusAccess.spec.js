@@ -171,4 +171,39 @@ describe('PATCH /bookings/:id/status access', function () {
     const allowed = await request(app).post(url).set('Authorization', manageAuth).send({});
     expect(allowed.body.message || '').to.not.include('Missing permission');
   });
+
+  // The driver app moves reached-destination -> unloading -> delivered; the trip must stay
+  // on the supplier's Active tab while unloading so the Confirm Delivery step is reachable.
+  it('lists an unloading trip under the supplier\'s active bookings', async function () {
+    const booking = await freshBooking({ supplierEntity: supplierId, status: 'unloading' });
+    const res = await request(app)
+      .get('/api/v1/suppliers/my-bookings')
+      .query({ status: 'active' })
+      .set('Authorization', supplierAuth);
+    expect(res.status).to.equal(200);
+    expect(res.body.data.items.map((b) => String(b._id))).to.include(String(booking._id));
+  });
+
+  // The bug the driver app hit: Confirm Delivery skipped unloading and got a 400.
+  it('moves a trip reached-destination -> unloading -> delivered for its supplier', async function () {
+    const booking = await freshBooking({ supplierEntity: supplierId, status: 'reached-destination' });
+    const url = `/api/v1/bookings/${booking._id}/status`;
+    const skip = await request(app).patch(url).set('Authorization', supplierAuth).send({ status: 'delivered' });
+    expect(skip.status).to.equal(400);
+    for (const status of ['unloading', 'delivered']) {
+      const res = await request(app).patch(url).set('Authorization', supplierAuth).send({ status });
+      expect(res.status, status).to.equal(200);
+    }
+    expect((await Booking.findById(booking._id).lean()).status).to.equal('delivered');
+  });
+
+  it('keeps an unloading trip without an LR in the driver\'s LR-pending list', async function () {
+    const booking = await freshBooking({ driver: driverId, status: 'unloading' });
+    const res = await request(app)
+      .get('/api/v1/bookings/driver-bookings')
+      .query({ lrPending: 'true' })
+      .set('Authorization', driverAuth);
+    expect(res.status).to.equal(200);
+    expect(JSON.stringify(res.body.data)).to.include(String(booking._id));
+  });
 });

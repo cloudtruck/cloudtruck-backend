@@ -473,3 +473,25 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Added
 - `test/booking.updateStatusAccess.spec.js`: own supplier, assigned driver and staff with `booking.update` allowed; other supplier, a supplier whose driver is on another company's trip, an unassigned driver and staff without `booking.update` get 403; own supplier and driver cannot cancel.
+
+### 2026-12-16 — Unloading trips stay active
+
+#### Fixed
+- `src/config/constants.js`: `ACTIVE_BOOKING_STATUSES` now includes `unloading`. The driver app's new Start Unloading step would otherwise drop the trip off the supplier/driver Active tab (`status=active`) and live tracking before delivery was confirmed.
+- `src/services/booking.service.js`: the driver LR-pending filter and the branch KPI's dispatched statuses used their own hardcoded lists without `unloading`; both now use `ACTIVE_BOOKING_STATUSES`.
+
+#### Added
+- `test/booking.updateStatusAccess.spec.js`: an unloading trip is listed in the supplier's active bookings and in the driver's LR-pending list; a trip moves reached-destination → unloading → delivered (skipping unloading is 400).
+
+### 2026-12-16 — Unloading treated as an on-trip status
+
+#### Fixed
+- `src/services/tracking.service.js`: GPS pings are accepted while `unloading` (they were rejected with 400 after reached-destination); the tracking timeline labels it "Unloading".
+- `src/services/document.service.js`: loading images can be uploaded while `unloading`.
+- `src/services/notification.service.js`: `booking_unloading` and status `unloading` go to the delivery category; customers get "Shipment is being unloaded" instead of the raw status.
+- `src/services/customer.service.js`: the customer "in-transit" filter includes `unloading` bookings.
+- `src/scripts/backfill-notification-categories.js`: its copy of `deriveCategory` matches the service (unloading → delivery).
+- `src/services/driver.service.js`: `unloading` counts as a completion status for return-trip availability, as advance-disbursed in the driver wallet, and as an active trip in the delete-account check.
+
+#### Added
+- `test/booking.unloadingStatus.spec.js`: GPS pings and loading-image uploads are accepted while unloading; GPS is still rejected before the trip starts; the customer in-transit filter lists unloading trips.

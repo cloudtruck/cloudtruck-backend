@@ -4,6 +4,7 @@ import Customer from '../models/customer.model.js';
 import Driver from '../models/driver.model.js';
 import Supplier from '../models/supplier.model.js';
 import { assertBookingAccess, assertBookingReadable, isBookedSupplier, isOpenIndentFor } from '../utils/bookingAccess.js';
+import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 import { staffHasPermission } from '../utils/staffPermissions.js';
 import { escapeRegex } from '../utils/escapeRegex.js';
 import Vehicle from '../models/vehicle.model.js';
@@ -589,7 +590,7 @@ class BookingService {
     }
     if (lrPending === true) {
       if (!query.status) {
-        query.status = { $in: ['assigned', 'driver-en-route', 'reached-pickup', 'loaded', 'in-transit', 'reached-destination'] };
+        query.status = { $in: ACTIVE_BOOKING_STATUSES };
       }
       query.$and = query.$and || [];
       query.$and.push({
@@ -2388,10 +2389,7 @@ class BookingService {
     const cached = await cacheGet(cacheKey);
     if (cached) return cached;
 
-    const DISPATCHED_STATUSES = [
-      'assigned', 'driver-en-route', 'reached-pickup',
-      'loaded', 'in-transit', 'reached-destination',
-    ];
+    const DISPATCHED_STATUSES = ACTIVE_BOOKING_STATUSES;
 
     const agg = await Booking.aggregate([
       { $match: { isDeleted: false } },

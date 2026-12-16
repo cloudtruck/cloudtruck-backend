@@ -57,7 +57,7 @@ class TrackingService {
     const booking = await Booking.findById(bookingId);
     if (!booking) throw new ApiError(404, 'Booking not found');
 
-    if (!['driver-en-route', 'reached-pickup', 'loaded', 'in-transit', 'reached-destination'].includes(booking.status)) {
+    if (!['driver-en-route', 'reached-pickup', 'loaded', 'in-transit', 'reached-destination', 'unloading'].includes(booking.status)) {
       throw new ApiError(400, 'Tracking not available for current booking status');
     }
 
@@ -683,6 +683,7 @@ class TrackingService {
       'loaded': 'Goods Loaded',
       'in-transit': 'In Transit',
       'reached-destination': 'Reached Destination',
+      'unloading': 'Unloading',
       'delivered': 'Delivered',
       'pod-received': 'POD Received',
       'closed': 'Booking Closed',

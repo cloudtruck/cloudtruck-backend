@@ -25,7 +25,7 @@ const deriveCategory = (eventType, data = {}) => {
 
   // Delivery
   if (['booking_in-transit', 'booking_delivered', 'booking_reached-destination',
-       'booking_driver-en-route', 'booking_reached-pickup',
+       'booking_unloading', 'booking_driver-en-route', 'booking_reached-pickup',
        'booking_delayed', 'delay_notification',
        'driver_available_for_return', 'next_booking_active'].includes(eventType)) {
     return 'delivery';
@@ -46,7 +46,7 @@ const deriveCategory = (eventType, data = {}) => {
     const status = data.status;
     if (status === 'loaded') return 'loading';
     if (status === 'pod-received') return 'pod';
-    if (['in-transit', 'delivered', 'reached-destination', 'driver-en-route', 'reached-pickup'].includes(status)) return 'delivery';
+    if (['in-transit', 'delivered', 'reached-destination', 'unloading', 'driver-en-route', 'reached-pickup'].includes(status)) return 'delivery';
   }
 
   return 'general';
@@ -277,6 +277,7 @@ class NotificationService {
       loaded: 'Shipment has been loaded',
       'in-transit': 'Shipment is in transit',
       'reached-destination': 'Driver has reached destination',
+      unloading: 'Shipment is being unloaded',
       delivered: 'Shipment delivered successfully',
       'pod-received': 'POD has been uploaded',
       closed: 'Booking closed'

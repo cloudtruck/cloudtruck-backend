@@ -313,7 +313,7 @@ class DriverService {
 
     // Post-process for "Return Trip" logic and stricter availability
     if (isAvailable === true && result.data) {
-      const completionStatuses = ['reached-destination', 'delivered', 'pod-received', 'closed'];
+      const completionStatuses = ['reached-destination', 'unloading', 'delivered', 'pod-received', 'closed'];
 
       result.data = result.data.filter(driver => {
         // 1. If completely idle, they are available
@@ -996,7 +996,7 @@ class DriverService {
     if (!driver) throw new ApiError(404, 'Driver profile not found');
 
     // Statuses where advance has been disbursed to driver
-    const ADVANCE_STATUSES = ['in-transit', 'reached-destination', 'delivered', 'pod-received', 'closed'];
+    const ADVANCE_STATUSES = ['in-transit', 'reached-destination', 'unloading', 'delivered', 'pod-received', 'closed'];
     // Statuses where full balance has been paid to driver
     const BALANCE_STATUSES = ['pod-received', 'closed'];
 
@@ -1213,7 +1213,7 @@ class DriverService {
     // Block if there is an active booking
     const activeBooking = await Booking.findOne({
       assignedDriver: driver._id,
-      status: { $in: ['assigned', 'driver-en-route', 'loading', 'in-transit', 'reached-destination'] }
+      status: { $in: ['assigned', 'driver-en-route', 'loading', 'in-transit', 'reached-destination', 'unloading'] }
     });
     if (activeBooking) {
       throw new ApiError(400, 'Cannot delete account while you have an active trip. Please complete or cancel it first.');

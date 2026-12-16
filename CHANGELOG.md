@@ -458,3 +458,40 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Fixed
 - If both lookups fail, nothing is stored. Before, a network error or a newly enabled feature kept returning the stored failure for 24h, and a failed forced re-fetch overwrote earlier good data.
+
+### 2026-12-16 — Suppliers can update trip status; ownership check on status updates
+
+#### Fixed
+- `PATCH /api/v1/bookings/:id/status` returned 403 for suppliers in the driver app. `supplier` is now in the route's role list (`src/routes/booking.routes.js`).
+- `BookingService.updateStatus` did not check ownership, so any driver could move any booking. Drivers now go through `assertBookingAccess` (assigned driver, or their individual-supplier trips). Suppliers may move only trips booked to them (`supplierEntity`, new `isBookedSupplier` in `src/utils/bookingAccess.js`); a supplier whose truck or driver serves another company's trip cannot move it.
+- Drivers and suppliers can no longer set `cancelled` through the status route (403). Cancelling stays with `POST /:id/cancel` (owning customer, or staff with `booking.cancel`).
+
+#### Changed
+- The status route's permission guard now applies only to staff/internal (`requireForBackOffice('booking', 'update')`). Drivers and suppliers are checked by ownership in the service, so suppliers get no role-wide `booking:update`.
+- `requireBookingManageForBackOffice` became `requireForBackOffice(resource, action)`; express-interest uses `requireForBackOffice('booking', 'manage')` with the same behaviour.
+- `BookingService.updateStatus(bookingId, newStatus, user, metadata)` takes the requester (`req.user`) instead of a user id.
+
+#### Added
+- `test/booking.updateStatusAccess.spec.js`: own supplier, assigned driver and staff with `booking.update` allowed; other supplier, a supplier whose driver is on another company's trip, an unassigned driver and staff without `booking.update` get 403; own supplier and driver cannot cancel.
+
+### 2026-12-16 — Unloading trips stay active
+
+#### Fixed
+- `src/config/constants.js`: `ACTIVE_BOOKING_STATUSES` now includes `unloading`. The driver app's new Start Unloading step would otherwise drop the trip off the supplier/driver Active tab (`status=active`) and live tracking before delivery was confirmed.
+- `src/services/booking.service.js`: the driver LR-pending filter and the branch KPI's dispatched statuses used their own hardcoded lists without `unloading`; both now use `ACTIVE_BOOKING_STATUSES`.
+
+#### Added
+- `test/booking.updateStatusAccess.spec.js`: an unloading trip is listed in the supplier's active bookings and in the driver's LR-pending list; a trip moves reached-destination → unloading → delivered (skipping unloading is 400).
+
+### 2026-12-16 — Unloading treated as an on-trip status
+
+#### Fixed
+- `src/services/tracking.service.js`: GPS pings are accepted while `unloading` (they were rejected with 400 after reached-destination); the tracking timeline labels it "Unloading".
+- `src/services/document.service.js`: loading images can be uploaded while `unloading`.
+- `src/services/notification.service.js`: `booking_unloading` and status `unloading` go to the delivery category; customers get "Shipment is being unloaded" instead of the raw status.
+- `src/services/customer.service.js`: the customer "in-transit" filter includes `unloading` bookings.
+- `src/scripts/backfill-notification-categories.js`: its copy of `deriveCategory` matches the service (unloading → delivery).
+- `src/services/driver.service.js`: `unloading` counts as a completion status for return-trip availability, as advance-disbursed in the driver wallet, and as an active trip in the delete-account check.
+
+#### Added
+- `test/booking.unloadingStatus.spec.js`: GPS pings and loading-image uploads are accepted while unloading; GPS is still rejected before the trip starts; the customer in-transit filter lists unloading trips.

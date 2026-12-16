@@ -544,9 +544,8 @@ export const updateStatus = asyncHandler(async (req, res) => {
   }
 
   const { status, note } = req.body;
-  const userId = req.user._id;
 
-  const booking = await BookingService.updateStatus(id, status, userId, { note });
+  const booking = await BookingService.updateStatus(id, status, req.user, { note });
 
   return res.status(200).json(
     new ApiResponse(200, booking, 'Booking status updated successfully')

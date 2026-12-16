@@ -83,12 +83,23 @@ router.patch(
   bookingController.updateBooking
 );
 
-// Staff only - status updates
+// Routes that are primarily driver/supplier actions: those roles are narrowed to
+// their own records in the service and do not hold the permission implicitly, so
+// the permission guard applies only to staff/internal (Issue 1.8).
+const requireForBackOffice = (resource, action) => (req, res, next) => {
+  const role = req.user?.role;
+  if (role === 'staff' || role === 'internal') {
+    return requirePermission(resource, action)(req, res, next);
+  }
+  return next();
+};
+
+// Staff, and the trip's driver or supplier (ownership checked in the service)
 router.patch(
   '/:id/status',
   verifyJWT,
-  checkRole('staff', 'driver', 'internal', 'super-admin'),
-  requirePermission('booking', 'update'),
+  checkRole('staff', 'driver', 'supplier', 'internal', 'super-admin'),
+  requireForBackOffice('booking', 'update'),
   validate(updateStatusSchema),
   bookingController.updateStatus
 );
@@ -132,24 +143,12 @@ router.post(
   bookingController.addDelay
 );
 
-// Issue 1.8: staff/internal need booking.manage for express-interest, but the
-// route is primarily a driver/supplier action. Those roles are narrowed to their
-// own records in the service, and their implicit permissions do not include
-// booking.manage, so apply the permission guard only to staff/internal.
-const requireBookingManageForBackOffice = (req, res, next) => {
-  const role = req.user?.role;
-  if (role === 'staff' || role === 'internal') {
-    return requirePermission('booking', 'manage')(req, res, next);
-  }
-  return next();
-};
-
 // Driver - express interest in available load (Fix 7)
 router.post(
   '/:id/express-interest',
   verifyJWT,
   checkRole('driver', 'supplier', 'staff', 'internal', 'super-admin'),
-  requireBookingManageForBackOffice,
+  requireForBackOffice('booking', 'manage'),
   validate(bookingIdParamSchema),
   bookingController.expressInterest
 );

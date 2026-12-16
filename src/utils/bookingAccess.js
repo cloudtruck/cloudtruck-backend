@@ -99,6 +99,19 @@ export const isAssignedDriver = async (user, booking) => {
 };
 
 /**
+ * Whether the requester is the supplier the booking is booked to (supplierEntity). Narrower than
+ * participation: a supplier whose truck or driver serves another company's trip does not count.
+ * @param {{ _id: any, role: string }} user
+ * @param {{ supplierEntity?: any }} booking
+ * @returns {Promise<boolean>}
+ */
+export const isBookedSupplier = async (user, booking) => {
+  if (user?.role !== 'supplier') return false;
+  const supplier = await ownSupplier(user);
+  return !!supplier && sameRef(booking.supplierEntity, supplier._id);
+};
+
+/**
  * Whether the requester may view tracking for the booking: super-admin; staff/internal with
  * tracking.read; or a trip participant.
  * @param {{ _id: any, role: string }} user

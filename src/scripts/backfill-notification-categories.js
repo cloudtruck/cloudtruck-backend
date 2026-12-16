@@ -17,7 +17,7 @@ const deriveCategory = (eventType, data = {}) => {
     return 'loading';
   }
   if (['booking_in-transit', 'booking_delivered', 'booking_reached-destination',
-       'booking_driver-en-route', 'booking_reached-pickup',
+       'booking_unloading', 'booking_driver-en-route', 'booking_reached-pickup',
        'booking_delayed', 'delay_notification',
        'driver_available_for_return', 'next_booking_active'].includes(eventType)) {
     return 'delivery';
@@ -32,7 +32,7 @@ const deriveCategory = (eventType, data = {}) => {
     const status = data.status;
     if (status === 'loaded') return 'loading';
     if (status === 'pod-received') return 'pod';
-    if (['in-transit', 'delivered', 'reached-destination', 'driver-en-route', 'reached-pickup'].includes(status)) return 'delivery';
+    if (['in-transit', 'delivered', 'reached-destination', 'unloading', 'driver-en-route', 'reached-pickup'].includes(status)) return 'delivery';
   }
   return 'general';
 };

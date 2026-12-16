@@ -495,3 +495,11 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Added
 - `test/booking.unloadingStatus.spec.js`: GPS pings and loading-image uploads are accepted while unloading; GPS is still rejected before the trip starts; the customer in-transit filter lists unloading trips.
+
+### 2026-12-16 — Drivers cannot delete their account mid-trip
+
+#### Fixed
+- `src/services/driver.service.js` `deleteMyAccount`: the active-trip check queried `assignedDriver` (no such Booking field) and a non-existent `loading` status, so it never matched and drivers could delete their account during a trip. It now queries `driver` with `ACTIVE_BOOKING_STATUSES` (assigned through unloading) and ignores soft-deleted bookings.
+
+#### Added
+- `test/driver.deleteMyAccount.spec.js`: deletion is blocked while a trip is assigned, at pickup, loaded, in transit or unloading, and allowed once delivered.

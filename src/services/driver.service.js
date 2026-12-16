@@ -1212,8 +1212,9 @@ class DriverService {
 
     // Block if there is an active booking
     const activeBooking = await Booking.findOne({
-      assignedDriver: driver._id,
-      status: { $in: ['assigned', 'driver-en-route', 'loading', 'in-transit', 'reached-destination', 'unloading'] }
+      driver: driver._id,
+      isDeleted: false,
+      status: { $in: ACTIVE_BOOKING_STATUSES }
     });
     if (activeBooking) {
       throw new ApiError(400, 'Cannot delete account while you have an active trip. Please complete or cancel it first.');

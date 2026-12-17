@@ -125,18 +125,23 @@ class RateEstimateService {
   }
 
   /**
-   * @returns {{fromCity: string, toCity: string, distanceKm: number|null, durationMinutes: number|null, distanceSource: string|null, calculatedAt: string, estimates: Array}}
+   * Fare estimates for a city pair, one Directions lookup for all priced truck types.
+   *
+   * Same-city (intracity) pairs have no fixed fare: they return no estimates and no
+   * distance, and every active truck type is listed in `unpriced` for "Get quote".
+   * They never call Google and never 404, even when `truckType` is given.
+   *
+   * @param {{fromCity: string, toCity: string, truckType?: string}} query
+   * @returns {Promise<{fromCity: string, toCity: string, distanceKm: number|null, durationMinutes: number|null, distanceSource: string|null, calculatedAt: string, estimates: Array, unpriced: Array}>}
    */
   static async estimate({ fromCity, toCity, truckType }) {
     const from = cityIndex.resolve(fromCity);
     const to = cityIndex.resolve(toCity);
+    const sameCity = from.key === to.key;
 
-    if (from.key === to.key) {
-      throw new ApiError(400, 'Pickup and drop cities must differ');
-    }
-
-    const rates = await this.quotableRates(truckType);
-    if (truckType && !rates.length) {
+    // Same-city skips rate lookup entirely, so it has no priced types and no 404.
+    const rates = sameCity ? [] : await this.quotableRates(truckType);
+    if (!sameCity && truckType && !rates.length) {
       throw new ApiError(404, `No rate configured for ${truckType}`);
     }
 

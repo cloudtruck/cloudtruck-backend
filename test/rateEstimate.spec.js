@@ -199,14 +199,41 @@ describe('Rate estimates API (public)', function () {
     expect(roadDistance.called).to.equal(false);
   });
 
-  it('rejects the same pickup and drop city', async function () {
+  it('answers a same pickup and drop city with no fare and no Directions call', async function () {
     stubCities();
+    const roadDistance = sinon.stub(LocationService, 'roadDistance');
 
     const res = await request(app)
       .get('/api/v1/rate-estimates')
       .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'mumbai, maharashtra' });
 
-    expect(res.status).to.equal(400);
+    expect(res.status).to.equal(200);
+    expect(res.body.data).to.include({
+      fromCity: 'Mumbai',
+      toCity: 'Mumbai',
+      distanceKm: null,
+      durationMinutes: null,
+      distanceSource: null
+    });
+    expect(res.body.data.estimates).to.deep.equal([]);
+    expect(res.body.data.calculatedAt).to.be.a('string');
+    // Intracity jobs are quoted by the team, so every active type is listed as "Get quote".
+    expect(res.body.data.unpriced.map((row) => row.truckType)).to.deep.equal(['tata-ace', '32ft-mxl']);
+    expect(roadDistance.called).to.equal(false);
+  });
+
+  it('answers a same-city request for one truck type with 200 and no estimates', async function () {
+    stubCities();
+    const roadDistance = sinon.stub(LocationService, 'roadDistance');
+
+    const res = await request(app)
+      .get('/api/v1/rate-estimates')
+      .query({ fromCity: 'Mumbai, Maharashtra', toCity: 'Mumbai, Maharashtra', truckType: 'tata-ace' });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.data.estimates).to.deep.equal([]);
+    expect(res.body.data.unpriced).to.deep.equal([]);
+    expect(roadDistance.called).to.equal(false);
   });
 
   it('returns an empty estimate instead of a guessed fare when nothing is configured', async function () {

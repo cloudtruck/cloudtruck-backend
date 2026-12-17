@@ -2,6 +2,12 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-16 — Same-city rate estimates return unpriced instead of 400
+
+#### Changed
+- `src/services/rateEstimate.service.js` `estimate()`: same pickup and drop city now returns 200 with `distanceKm`/`durationMinutes`/`distanceSource` null, `estimates: []` and every active truck type in `unpriced` (quoted by the team). Skips rate lookup and Directions, and never 404s when `truckType` is given (returns `estimates: []`, `unpriced: []`). Different-city behaviour unchanged. JSDoc updated.
+- `test/rateEstimate.spec.js`: the same-city 400 test now asserts the 200 response and no Directions call; added a same-city single-truck-type test.
+
 ### 2026-12-15 — Google Maps server key, single REQUEST_DENIED warning, and truckType validation tests
 
 #### Changed

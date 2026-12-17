@@ -2,6 +2,12 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-17 — Customer `gst` index was never created
+
+#### Fixed
+- `src/models/customer.model.js`: the `gst` partial index used `{ $exists: true, $ne: null }`, which MongoDB rejects ("Expression not supported in partial index: $not"), so autoIndex silently never built it. It now uses `{ $type: 'string' }` (same intent: only customers with a GST). Non-unique, so no data conflicts. The index is built on the next deploy's startup.
+- `test/customer.gstIndex.spec.js`: asserts `gst_1` exists after `Customer.init()`.
+
 ### 2026-12-17 — Test suite: wiredTiger storage engine and one shared in-memory Mongo
 
 #### Fixed

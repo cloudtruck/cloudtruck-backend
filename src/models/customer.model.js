@@ -133,7 +133,7 @@ const customerSchema = new mongoose.Schema({
 
 // Useful indexes
 customerSchema.index({ companyName: 1 });
-customerSchema.index({ gst: 1 }, { partialFilterExpression: { gst: { $exists: true, $ne: null } } });
+customerSchema.index({ gst: 1 }, { partialFilterExpression: { gst: { $type: 'string' } } });
 customerSchema.index({ isDeleted: 1, createdAt: -1 });
 customerSchema.index({ 'businessMetrics.totalSpent': -1 });
 

@@ -509,3 +509,11 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Added
 - `test/driver.deleteMyAccount.spec.js`: deletion is blocked while a trip is assigned, at pickup, loaded, in transit or unloading, and allowed once delivered.
+
+### 2026-12-17 — Set sentAt on notification creation
+
+#### Fixed
+- `NotificationService.sendNotification` now sets `sentAt` on created notifications (single and bulk recipient paths). Previously `sentAt` was never set (`markAsSent` is unused), so clients reading it got `undefined` and showed "Invalid Date".
+
+#### Added
+- `test/notification.sentAt.spec.js` covering both paths.

@@ -497,7 +497,8 @@ class NotificationService {
           body: payload.body,
           data: payload.data,
           category,
-          entity: { type: entityType || 'system', id: entityId }
+          entity: { type: entityType || 'system', id: entityId },
+          sentAt: new Date()
         }));
 
         const insertedDocs = await Notification.insertMany(notifications);
@@ -543,7 +544,8 @@ class NotificationService {
         body: payload.body,
         data: payload.data,
         category,
-        entity: { type: entityType || 'system', id: entityId }
+        entity: { type: entityType || 'system', id: entityId },
+        sentAt: new Date()
       });
 
       // Emit real-time socket notification

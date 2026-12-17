@@ -332,6 +332,11 @@ const bookingSchema = new Schema(
     // Pricing
     supplierPrice:    { type: Number, default: 0 },  // What transporter gets paid (S Price)
     customerPrice:    { type: Number, default: 0 },  // What customer pays (C Price)
+    quote: {
+      quotedAt: Date,
+      quotedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      note: { type: String, maxlength: 500 },
+    },
     supplierTds:      { type: Number, default: null }, // % TDS deducted from supplier payment
     weightUnit:       { type: String, enum: ['kg', 'tons'], default: 'tons' },
     ratePerTon:       { type: Boolean, default: false },

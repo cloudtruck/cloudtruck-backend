@@ -31,7 +31,24 @@ const customerUserId = async (customerRef) => {
   return c?.user || null;
 };
 
+async function sendBookingQuoteNotification(booking) {
+  try {
+    await NotificationService.sendNotification({
+      recipient: await customerUserId(booking.customer),
+      type: 'booking_quoted',
+      title: 'Your quote is ready',
+      message: `${booking.pickup?.city || 'Pickup'} to ${booking.drop?.city || 'destination'}: ₹${booking.customerPrice.toLocaleString('en-IN')}`,
+      entityType: 'booking',
+      entityId: booking._id,
+      channels: ['push', 'in-app'],
+    });
+  } catch (err) {
+    logger.warn(`Booking ${booking.bookingId} quote customer notification failed: ${err.message}`);
+  }
+}
+
 const STAFF_ROLES = ['staff', 'internal', 'super-admin'];
+const QUOTABLE_STATUSES = ['created', 'under-review'];
 
 const DASHBOARD_CACHE_TTL = 60; // seconds
 const DASHBOARD_CACHE_KEYS = [
@@ -550,7 +567,8 @@ class BookingService {
       lrPending,
       city,
       search,
-      bookingType
+      bookingType,
+      awaitingQuote
     } = filters;
 
     const { maskCustomer = false } = options;
@@ -561,6 +579,12 @@ class BookingService {
     if (bookingType) {
       const types = bookingType.split(',').map(t => t.trim()).filter(Boolean);
       query.bookingType = types.length === 1 ? types[0] : { $in: types };
+    }
+
+    if (awaitingQuote === true) {
+      query.customerPrice = { $in: [0, null] };
+      // Same statuses setQuote accepts, so every queued booking can actually be quoted.
+      query.$and = [...(query.$and || []), { status: { $in: QUOTABLE_STATUSES } }];
     }
 
     if (customerId) query.customer = customerId;
@@ -669,6 +693,7 @@ class BookingService {
       sort: pagination.sort || { createdAt: -1 },
       populate: [
         { path: 'customer', select: customerSelect },
+        { path: 'quote.quotedBy', select: 'name email' },
         { path: 'driver', select: 'name user', populate: { path: 'user', select: 'phone' } },
         { path: 'vehicle', select: 'vehicleNumber truckType availability verificationStatus' },
         { path: 'supplierEntity', select: 'displayName companyName phone city supplierType' },
@@ -750,6 +775,7 @@ class BookingService {
 
     query = query
       .populate('customer', customerFields)
+      .populate({ path: 'quote.quotedBy', select: 'name email' })
       .populate('driver', 'name phone licenseNumber')
       .populate('vehicle', 'vehicleNumber truckType capacity availability verificationStatus currentBooking expiryDates')
       .populate({
@@ -1231,6 +1257,32 @@ class BookingService {
       }
     });
 
+    return booking;
+  }
+
+  static async setQuote(bookingId, { price, note }, user) {
+    const booking = await Booking.findOne({
+      $or: [...(mongoose.isValidObjectId(bookingId) ? [{ _id: bookingId }] : []), { bookingId }],
+      isDeleted: false,
+    });
+    if (!booking) throw new ApiError(404, 'Booking not found');
+    if (!QUOTABLE_STATUSES.includes(booking.status)) {
+      throw new ApiError(409, 'Cannot quote booking in its current status');
+    }
+
+    const before = { customerPrice: booking.customerPrice, quote: booking.quote?.toObject?.() || booking.quote };
+    booking.customerPrice = price;
+    booking.quote = { quotedAt: new Date(), quotedBy: user._id, note };
+    booking.updatedBy = user._id;
+    await booking.save();
+    await AuditLog.create({
+      user: user._id,
+      action: 'UPDATE_BOOKING_DETAILS',
+      entityType: 'booking',
+      entityId: booking._id,
+      changes: { before, after: { customerPrice: price, quote: booking.quote.toObject?.() || booking.quote } },
+    });
+    await sendBookingQuoteNotification(booking);
     return booking;
   }
 

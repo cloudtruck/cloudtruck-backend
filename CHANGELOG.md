@@ -2,6 +2,16 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-17 — Customer and driver notifications on every booking status step
+
+#### Added
+- `src/services/booking.service.js`: customers are notified on each step from assigned to closed (en route, reached pickup, loaded, in transit, reached destination, unloading, delivered, POD received, closed, cancelled). The assigned driver is notified when a booking is assigned (including via `assignDriver` and `assignBidder`) and when it is cancelled.
+- `test/booking.statusNotifications.spec.js`: every step notifies the customer; cancel notifies customer and driver; a failing notification keeps the status change; the customer cancel route also notifies the driver.
+
+#### Changed
+- `src/services/booking.service.js` `updateStatus`: the inline notification map is replaced by shared best-effort helpers. Status notifications now go out on `push` and `in-app` only; `sms` is no longer used for them.
+- `test/booking.assignBidder.spec.js`: asserts the customer (and driver) notifications on assignment.
+
 ### 2026-12-17 — CRM quote sending and queue
 
 #### Added

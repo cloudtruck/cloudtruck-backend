@@ -31,6 +31,39 @@ const customerUserId = async (customerRef) => {
   return c?.user || null;
 };
 
+const bookingStatusNotifications = {
+  assigned: ['Truck Assigned', 'A truck has been assigned to your booking'],
+  'driver-en-route': ['Driver En Route', 'Your driver is on the way to the pickup location'],
+  'reached-pickup': ['Reached Pickup', 'Your driver has reached the pickup location'],
+  loaded: ['Cargo Loaded', 'Your cargo has been loaded and shipment started'],
+  'in-transit': ['In Transit', 'Your shipment is now in transit'],
+  'reached-destination': ['Reached Destination', 'Your shipment has reached its destination'],
+  unloading: ['Unloading', 'Your cargo is being unloaded'],
+  delivered: ['Delivered', 'Your shipment has been delivered'],
+  'pod-received': ['POD Received', 'Proof of delivery has been uploaded'],
+  closed: ['Booking Closed', 'Your booking has been closed'],
+  cancelled: ['Booking Cancelled', 'Your booking has been cancelled'],
+};
+
+// Notifications are best-effort: a failure here must never undo or fail a committed status change.
+async function sendBookingStatusNotification(booking, status) {
+  const notification = bookingStatusNotifications[status];
+  if (!notification) return;
+  try {
+    await NotificationService.sendNotification({
+      recipient: await customerUserId(booking.customer),
+      type: `booking_${status}`,
+      title: notification[0],
+      message: notification[1],
+      entityType: 'booking',
+      entityId: booking._id,
+      channels: ['push', 'in-app'],
+    });
+  } catch (err) {
+    logger.warn(`Booking ${booking.bookingId} ${status} customer notification failed: ${err.message}`);
+  }
+}
+
 async function sendBookingQuoteNotification(booking) {
   try {
     await NotificationService.sendNotification({
@@ -44,6 +77,27 @@ async function sendBookingQuoteNotification(booking) {
     });
   } catch (err) {
     logger.warn(`Booking ${booking.bookingId} quote customer notification failed: ${err.message}`);
+  }
+}
+
+async function sendDriverBookingNotification(booking, driverOrQuery, status) {
+  if (!['assigned', 'cancelled'].includes(status)) return;
+  try {
+    const driver = await driverOrQuery;
+    if (!driver?.user) return;
+    await NotificationService.sendNotification({
+      recipient: driver.user,
+      type: `booking_${status}`,
+      title: status === 'assigned' ? 'New Booking Assigned' : 'Booking Cancelled',
+      message: status === 'assigned'
+        ? `You have been assigned booking ${booking.bookingId}`
+        : `Booking ${booking.bookingId} has been cancelled`,
+      entityType: 'booking',
+      entityId: booking._id,
+      channels: ['in-app'],
+    });
+  } catch (err) {
+    logger.warn(`Booking ${booking.bookingId} ${status} driver notification failed: ${err.message}`);
   }
 }
 
@@ -410,6 +464,8 @@ class BookingService {
               // Update vehicle
               vehicle.availability = 'on-trip';
               await vehicle.save();
+              await sendBookingStatusNotification(booking, 'assigned');
+              await sendDriverBookingNotification(booking, driver, 'assigned');
             }
           }
           await booking.save();
@@ -1041,39 +1097,9 @@ class BookingService {
     await booking.save();
 
     // Send notifications
-    const notificationMap = {
-      assigned: {
-        title: 'Truck Assigned',
-        message: 'A truck has been assigned to your booking'
-      },
-      loaded: {
-        title: 'Cargo Loaded',
-        message: 'Your cargo has been loaded and shipment started'
-      },
-      'in-transit': {
-        title: 'In Transit',
-        message: 'Your shipment is now in transit'
-      },
-      delivered: {
-        title: 'Delivered',
-        message: 'Your shipment has been delivered'
-      },
-      'pod-received': {
-        title: 'POD Received',
-        message: 'Proof of delivery has been uploaded'
-      }
-    };
-
-    if (notificationMap[newStatus]) {
-      await NotificationService.sendNotification({
-        recipient: await customerUserId(booking.customer),
-        type: `booking_${newStatus}`,
-        title: notificationMap[newStatus].title,
-        message: notificationMap[newStatus].message,
-        entityType: 'booking',
-        entityId: booking._id,
-        channels: ['push', 'sms', 'in-app']
-      });
+    await sendBookingStatusNotification(booking, newStatus);
+    if (newStatus === 'cancelled') {
+      await sendDriverBookingNotification(booking, await Driver.findById(booking.driver).select('user'), newStatus);
     }
 
     // Audit log
@@ -1363,6 +1389,11 @@ class BookingService {
       throw exists
         ? new ApiError(400, 'Booking is already assigned or the bidder has not bid on it')
         : new ApiError(404, 'Booking not found');
+    }
+
+    await sendBookingStatusNotification(booking, 'assigned');
+    if (driverId) {
+      await sendDriverBookingNotification(booking, await Driver.findById(driverId).select('user'), 'assigned');
     }
 
     await AuditLog.create({
@@ -1938,6 +1969,9 @@ class BookingService {
       entityId: booking._id,
       channels: ['push', 'sms', 'in-app']
     });
+    if (booking.driver) {
+      await sendDriverBookingNotification(booking, Driver.findById(booking.driver).select('user'), 'cancelled');
+    }
 
     // Audit log
     await AuditLog.create({

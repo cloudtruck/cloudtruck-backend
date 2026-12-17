@@ -2,6 +2,14 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-17 — Test suite: wiredTiger storage engine and one shared in-memory Mongo
+
+#### Fixed
+- `test/setup.js`: the in-memory replica set now runs `wiredTiger`. The default `ephemeralForTest` engine segfaulted mongod on some reverse-cursor queries, which showed up as `MongoNetworkError: connection closed` and 10s hook timeouts. This was the flake.
+
+#### Changed
+- `test/setup.js`: one replica set is started once per mocha run (root `before`/`after`) instead of one per spec file. `stopTestDB` now empties every collection (indexes kept) rather than stopping mongod, and `startTestDB` waits for model index builds. Full `npm test`: about 42s, down from about 95s.
+
 ### 2026-12-17 — Customer and driver notifications on every booking status step
 
 #### Added

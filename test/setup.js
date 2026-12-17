@@ -6,36 +6,46 @@ import Staff from '../src/models/staff.model.js';
 import Permission from '../src/models/permission.model.js';
 
 let mongoServer;
+let starting;
 
-export const startTestDB = async () => {
-  // A live shared server means a previous spec's connection is still usable.
-  if (mongoose.connection.readyState !== 0 && mongoServer) return;
-
-  // Stale connection left over from a previous spec's teardown: force a
-  // disconnect and recreate the (transaction-capable) replica set.
-  if (mongoose.connection.readyState !== 0) {
-    await mongoose.disconnect().catch(() => {});
-  }
-  if (mongoServer) {
-    try {
-      await mongoServer.stop();
-    } catch {
-      // already stopped
-    }
-  }
-  mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  const uri = mongoServer.getUri();
-  await mongoose.connect(uri);
+// One transaction-capable replica set serves the whole mocha run (starting
+// mongod per spec file cost ~76 startups against a 10s hook timeout).
+// storageEngine must be wiredTiger: the default ephemeralForTest engine
+// segfaults on some reverse-cursor queries, which killed mongod mid-run and
+// surfaced as "MongoNetworkError: connection closed" and hook timeouts.
+const ensureServer = () => {
+  starting ??= MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } }).then((srv) => {
+    mongoServer = srv;
+  });
+  return starting;
 };
 
-export const stopTestDB = async () => {
-  if (mongoose.connection.readyState === 0) return;
+// Root hooks: pay the one-time startup cost with a generous timeout, and stop
+// the server once, after every spec has finished.
+before(async function () {
+  this.timeout(120000);
+  await ensureServer();
+});
+after(async function () {
+  this.timeout(30000);
+  await mongoose.disconnect().catch(() => {});
+  await mongoServer?.stop().catch(() => {});
+});
 
-  await mongoose.disconnect();
-  if (mongoServer) {
-    await mongoServer.stop();
-    mongoServer = null;
+export const startTestDB = async () => {
+  await ensureServer();
+  if (mongoose.connection.readyState === 0) {
+    await mongoose.connect(mongoServer.getUri());
   }
+  // Wait for autoIndex builds so unique-index assertions don't race them.
+  await Promise.allSettled(Object.values(mongoose.models).map((m) => m.init()));
+};
+
+// Empty every collection but keep the connection, collections and indexes, so
+// the next spec file starts clean without a server restart.
+export const stopTestDB = async () => {
+  if (mongoose.connection.readyState !== 1) return;
+  await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
 };
 
 export const STAFF_TEST_PERMISSIONS = [

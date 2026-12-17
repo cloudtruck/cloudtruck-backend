@@ -73,7 +73,8 @@ const mapDocRef = (d) =>
     : null;
 
 // Helper: normalize booking document to frontend Booking shape
-export const mapBooking = (b) => {
+// `quote` holds the internal note and the staff member who quoted, so only staff responses opt in.
+export const mapBooking = (b, { includeQuote = false } = {}) => {
   const bk = b.toObject ? b.toObject() : b;
   const idOf = (ref) => (ref ? String(ref._id ?? ref) : null);
   return {
@@ -120,6 +121,7 @@ export const mapBooking = (b) => {
     status: bk.status,
     paymentStatus: bk.paymentStatus,
     expectedAmount: bk.expectedAmount,
+    ...(includeQuote && { quote: bk.quote }),
     finalAmount: bk.finalAmount,
     freight: bk.finalAmount || bk.expectedAmount || 0,
     advanceRequired: bk.advanceRequired,
@@ -265,6 +267,7 @@ export const getAllBookings = asyncHandler(async (req, res) => {
     dateTo,
     truckType,
     podPending,
+    awaitingQuote,
     city,
     search,
     bookingType,
@@ -284,7 +287,8 @@ export const getAllBookings = asyncHandler(async (req, res) => {
     podPending: podPending === 'true' ? true : podPending === 'false' ? false : undefined,
     city,
     search,
-    bookingType
+    bookingType,
+    awaitingQuote: awaitingQuote === 'true' ? true : awaitingQuote === 'false' ? false : undefined,
   };
 
   const pagination = { page, limit, sort };
@@ -528,7 +532,7 @@ export const getBookingById = asyncHandler(async (req, res) => {
   }
 
   return res.status(200).json(
-    new ApiResponse(200, { ...mapBooking(booking), distanceTraveled, agentPhone }, 'Booking fetched successfully')
+    new ApiResponse(200, { ...mapBooking(booking, { includeQuote: ['staff', 'internal', 'super-admin'].includes(userRole) }), distanceTraveled, agentPhone }, 'Booking fetched successfully')
   );
 });
 
@@ -571,6 +575,11 @@ export const updateBooking = asyncHandler(async (req, res) => {
   return res.status(200).json(
     new ApiResponse(200, booking, 'Booking updated successfully')
   );
+});
+
+export const setQuote = asyncHandler(async (req, res) => {
+  const booking = await BookingService.setQuote(req.params.id, req.body, req.user);
+  return res.status(200).json(new ApiResponse(200, mapBooking(booking, { includeQuote: true }), 'Quote sent successfully'));
 });
 
 /**

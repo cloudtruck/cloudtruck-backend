@@ -37,7 +37,7 @@ const deriveCategory = (eventType, data = {}) => {
   }
 
   // Payment
-  if (['payment_success', 'payment_received', 'payment_failed'].includes(eventType)) {
+  if (['payment_success', 'payment_received', 'payment_failed', 'booking_quoted'].includes(eventType)) {
     return 'payment';
   }
 

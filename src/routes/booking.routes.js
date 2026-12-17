@@ -22,7 +22,8 @@ import {
   dashboardQuerySchema,
   requestBookingPaymentSchema,
   processPaymentRequestSchema,
-  addBookingNoteSchema
+  addBookingNoteSchema,
+  setQuoteSchema
 } from '../validators/booking.validator.js';
 
 const router = express.Router();
@@ -82,6 +83,8 @@ router.patch(
   validate(updateBookingSchema),
   bookingController.updateBooking
 );
+
+router.patch('/:id/quote', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('booking', 'update'), validate(setQuoteSchema), bookingController.setQuote);
 
 // Routes that are primarily driver/supplier actions: those roles are narrowed to
 // their own records in the service and do not hold the permission implicitly, so

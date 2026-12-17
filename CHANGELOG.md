@@ -2,6 +2,14 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-17 — CRM quote sending and queue
+
+#### Added
+- `src/models/booking.model.js`, `src/services/booking.service.js`, `src/controllers/booking.controller.js`, `src/routes/booking.routes.js`, `src/validators/booking.validator.js`: staff can set or revise a quote for an early-stage booking; price and author/time/note are stored, audited, and customer notification is best-effort.
+- `src/services/notification.service.js`: `booking_quoted` notifications use the payment category.
+- `src/controllers/booking.controller.js`: `quote` (internal note, quoting staff) is only returned to staff on the booking detail and quote responses, never in the shared customer/driver mapping. The awaiting-quote filter only lists `created`/`under-review` bookings, the same statuses `setQuote` accepts.
+- `test/quote.spec.js`: quote persistence, validation, access, notification failure, and awaiting-quote filtering coverage.
+
 ### 2026-12-16 — Same-city rate estimates return unpriced instead of 400
 
 #### Changed

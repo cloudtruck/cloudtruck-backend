@@ -70,7 +70,8 @@ class RateEstimateService {
       key: rate.truckType,
       displayName: rate.displayName,
       ratePerKm: rate.ratePerKm,
-      minimumFare: rate.minimumFare
+      minimumFare: rate.minimumFare,
+      imageUrl: rate.imageUrl
     }));
   }
 

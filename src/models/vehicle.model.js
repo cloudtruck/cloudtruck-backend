@@ -432,7 +432,14 @@ const vehicleSchema = new mongoose.Schema(
 vehicleSchema.plugin(paginationPlugin);
 
 // Indexes for performance
-vehicleSchema.index({ vehicleNumber: 1 }, {unique: true, partialFilterExpression: { vehicleNumber: { $exists: true, $ne: null } }});
+// Unique among live vehicles (services already allow reusing a deleted vehicle's number).
+// $type:'string': $ne:null is rejected in partial indexes, so this index was never created.
+// Explicit name: production already has a plain non-unique `vehicleNumber_1`, and MongoDB refuses a
+// same-named index with different options. The old plain index is redundant and can be dropped later.
+vehicleSchema.index(
+  { vehicleNumber: 1 },
+  { name: 'vehicleNumber_unique_live', unique: true, partialFilterExpression: { vehicleNumber: { $type: 'string' }, isDeleted: false } }
+);
 vehicleSchema.index({ owner: 1, status: 1, availability: 1 });
 vehicleSchema.index({ 'ownerRef.kind': 1, 'ownerRef.item': 1 });
 vehicleSchema.index({ truckType: 1, bodyType: 1, availability: 1 });

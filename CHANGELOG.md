@@ -2,6 +2,18 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-19 — PAN and vehicle-number unique indexes, duplicate-key 409, strict test index setup
+
+#### Fixed
+- `src/models/supplier.model.js`, `src/models/vehicle.model.js`: the unique `panNumber` and `vehicleNumber` partial indexes used `$ne: null` (unsupported by MongoDB), so neither was ever created. Now `{ $type: 'string' }`, both scoped to `isDeleted: false` (vehicle previously had no `isDeleted` scope; the services already let a deleted vehicle's number be reused). The vehicle index is named `vehicleNumber_unique_live` because production already has a plain non-unique `vehicleNumber_1` (MongoDB rejects a same-named index with different options); that old index is now redundant and can be dropped. Checked on Atlas 2026-12-19: no duplicate live GSTINs, PANs or vehicle numbers.
+- `src/services/supplier.service.js`: `createSupplier`/`updateSupplier` also reject an explicitly entered duplicate PAN with 409 `PAN already registered` (blank GSTIN/PAN are stored as null). A PAN derived from a GSTIN is caught by the unique index and mapped to the same 409. Note: PAN is auto-derived from GSTIN, so a second GSTIN of the same legal entity (other state) is now rejected as a duplicate PAN.
+- `src/middlewares/errorHandler.middleware.js`: a MongoDB duplicate-key error (11000) now returns 409 `This record already exists` instead of 500 (field names are logged, not sent to clients).
+
+#### Changed
+- `test/setup.js`: `startTestDB` fails on any index-build error again (`Promise.all`); all models now build cleanly.
+- `test/vehicle.verifyExternal.spec.js`: clears vehicles after each test (it reused one vehicle number).
+- `test/uniqueIdentity.spec.js`: index creation, PAN create/update/derived/deleted cases, vehicle uniqueness and the 409 mapping.
+
 ### 2026-12-19 — Supplier GSTIN uniqueness (app-level check + working unique index)
 
 #### Fixed

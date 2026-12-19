@@ -38,7 +38,7 @@ export const startTestDB = async () => {
     await mongoose.connect(mongoServer.getUri());
   }
   // Wait for autoIndex builds so unique-index assertions don't race them.
-  await Promise.allSettled(Object.values(mongoose.models).map((m) => m.init()));
+  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 };
 
 // Empty every collection but keep the connection, collections and indexes, so

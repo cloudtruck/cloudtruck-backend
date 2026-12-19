@@ -129,10 +129,10 @@ supplierSchema.index(
   { gstin: 1 },
   { unique: true, partialFilterExpression: { gstin: { $type: 'string' }, isDeleted: false } }
 );
-// PAN uniqueness — sparse so null values don't conflict
+// PAN uniqueness among live suppliers ($type:'string': $ne:null is rejected in partial indexes)
 supplierSchema.index(
   { panNumber: 1 },
-  { unique: true, partialFilterExpression: { panNumber: { $ne: null }, isDeleted: false } }
+  { unique: true, partialFilterExpression: { panNumber: { $type: 'string' }, isDeleted: false } }
 );
 
 /* Pre-validate hook — enforce identity anchor required fields */

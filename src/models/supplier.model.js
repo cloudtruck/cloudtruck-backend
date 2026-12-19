@@ -123,10 +123,11 @@ supplierSchema.index({ verificationStatus: 1, isDeleted: 1 });
 supplierSchema.index({ isBlacklisted: 1, isDeleted: 1 });
 supplierSchema.index({ city: 1 });
 supplierSchema.index({ createdAt: -1 });
-// GSTIN uniqueness — sparse so null values don't conflict
+// GSTIN uniqueness among live suppliers. $type:'string' (not $ne:null, which MongoDB
+// rejects in partial indexes) keeps null/missing values out of the index.
 supplierSchema.index(
   { gstin: 1 },
-  { unique: true, partialFilterExpression: { gstin: { $ne: null }, isDeleted: false } }
+  { unique: true, partialFilterExpression: { gstin: { $type: 'string' }, isDeleted: false } }
 );
 // PAN uniqueness — sparse so null values don't conflict
 supplierSchema.index(

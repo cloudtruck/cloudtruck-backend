@@ -2,6 +2,18 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-19 — Supplier GSTIN uniqueness (app-level check + working unique index)
+
+#### Fixed
+- `src/models/supplier.model.js`: the unique `gstin` partial index used `$ne: null`, which MongoDB rejects, so it was never created. It now uses `{ $type: 'string' }` with `isDeleted: false`. It builds on the next startup; if production already has duplicate live GSTINs the build fails (logged by mongoose) until they are cleaned up.
+
+#### Added
+- `src/services/supplier.service.js`: `createSupplier` (company) and `updateSupplier` reject a GSTIN already used by a live supplier with 409 `GSTIN already registered` (trimmed, uppercased, excluding the supplier itself on update). A concurrent create that slips past the check is mapped from the unique-index error to the same 409. An empty GSTIN on update is stored as null.
+- `test/supplier.gstin.spec.js`.
+
+#### Known, not fixed
+- Same `$ne: null` defect on the unique `supplier.panNumber` index and `vehicle.vehicleNumber` index; neither has ever been created.
+
 ### 2026-12-17 — Customer `gst` index was never created
 
 #### Fixed

@@ -11,6 +11,12 @@ import { regexContains } from '../utils/escapeRegex.js';
 import cloudinary from '../config/cloudinary.js';
 import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 
+// A concurrent create can pass the pre-check; the unique index is the backstop.
+const rethrowGstinConflict = (err) => {
+  if (err?.code === 11000 && err.keyPattern?.gstin) throw new ApiError(409, 'GSTIN already registered');
+  throw err;
+};
+
 class SupplierService {
   /**
    * Create a supplier.
@@ -19,6 +25,18 @@ class SupplierService {
    * individual: Links an existing Driver record to a new Supplier record.
    *             No new User is created — the driver retains role:'driver' for mobile app access.
    */
+  static async assertGstinAvailable(gstin, { excludeId, session } = {}) {
+    const value = typeof gstin === 'string' ? gstin.trim().toUpperCase() : '';
+    if (!value) return;
+    const query = Supplier.findOne({
+      gstin: value,
+      isDeleted: false,
+      ...(excludeId && { _id: { $ne: excludeId } }),
+    }).select('_id');
+    if (session) query.session(session);
+    if (await query) throw new ApiError(409, 'GSTIN already registered');
+  }
+
   static async createSupplier(data, actorId) {
     const {
       supplierType,
@@ -43,6 +61,7 @@ class SupplierService {
 
       try {
         await session.withTransaction(async () => {
+          await SupplierService.assertGstinAvailable(gstin, { session });
           const existingUser = await User.findOne({ phone: normalizedPhone, role: 'supplier', isDeleted: false }).session(session);
           if (existingUser) {
             throw new ApiError(409, 'Phone number already registered');
@@ -79,7 +98,7 @@ class SupplierService {
             city,
             bankDetails,
             createdBy: actorId,
-          }], { session });
+          }], { session }).catch(rethrowGstinConflict);
           supplier = createdSupplier;
         });
       } finally {
@@ -228,9 +247,13 @@ class SupplierService {
       if (data[key] !== undefined) updates[key] = data[key];
     }
     updates.updatedBy = userId;
+    if ('gstin' in updates) {
+      updates.gstin = updates.gstin?.trim() || null; // '' would collide in the unique index
+      await SupplierService.assertGstinAvailable(updates.gstin, { excludeId: supplier._id });
+    }
 
     Object.assign(supplier, updates);
-    await supplier.save();
+    await supplier.save().catch(rethrowGstinConflict);
 
     await AuditLog.create({
       action: 'supplier.updated',

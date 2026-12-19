@@ -114,6 +114,7 @@ export const getBookingsQuerySchema = z.object({
     truckType: z.string().optional(),
     podPending: z.enum(['true', 'false']).optional(),
     awaitingQuote: z.enum(['true', 'false']).optional(),
+    quoteAccepted: z.enum(['true', 'false']).optional(),
     city: z.string().optional(),
     search: z.string().optional(),
     bookingType: z.string().optional(),
@@ -129,6 +130,10 @@ export const setQuoteSchema = z.object({
     price: z.preprocess((v) => (v === undefined ? v : Number(v)), z.number().finite().positive()),
     note: z.string().max(500).optional(),
   }),
+});
+
+export const acceptQuoteSchema = z.object({
+  params: z.object({ id: z.string().min(1, 'Booking ID is required') }),
 });
 
 /**

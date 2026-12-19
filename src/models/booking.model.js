@@ -336,6 +336,7 @@ const bookingSchema = new Schema(
       quotedAt: Date,
       quotedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       note: { type: String, maxlength: 500 },
+      acceptedAt: Date, // set by the customer; a staff revision replaces `quote` and so clears it
     },
     supplierTds:      { type: Number, default: null }, // % TDS deducted from supplier payment
     weightUnit:       { type: String, enum: ['kg', 'tons'], default: 'tons' },

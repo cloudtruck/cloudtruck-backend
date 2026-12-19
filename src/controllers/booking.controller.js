@@ -122,6 +122,8 @@ export const mapBooking = (b, { includeQuote = false } = {}) => {
     paymentStatus: bk.paymentStatus,
     expectedAmount: bk.expectedAmount,
     ...(includeQuote && { quote: bk.quote }),
+    // Customer-safe summary of the staff-only `quote` (no author or note).
+    quoteStatus: bk.quote?.quotedAt ? (bk.quote.acceptedAt ? 'accepted' : 'quoted') : null,
     finalAmount: bk.finalAmount,
     freight: bk.finalAmount || bk.expectedAmount || 0,
     advanceRequired: bk.advanceRequired,
@@ -268,6 +270,7 @@ export const getAllBookings = asyncHandler(async (req, res) => {
     truckType,
     podPending,
     awaitingQuote,
+    quoteAccepted,
     city,
     search,
     bookingType,
@@ -289,6 +292,7 @@ export const getAllBookings = asyncHandler(async (req, res) => {
     search,
     bookingType,
     awaitingQuote: awaitingQuote === 'true' ? true : awaitingQuote === 'false' ? false : undefined,
+    quoteAccepted: quoteAccepted === 'true' ? true : undefined,
   };
 
   const pagination = { page, limit, sort };
@@ -575,6 +579,11 @@ export const updateBooking = asyncHandler(async (req, res) => {
   return res.status(200).json(
     new ApiResponse(200, booking, 'Booking updated successfully')
   );
+});
+
+export const acceptQuote = asyncHandler(async (req, res) => {
+  const booking = await BookingService.acceptQuote(req.params.id, req.user);
+  return res.status(200).json(new ApiResponse(200, mapBooking(booking), 'Quote accepted'));
 });
 
 export const setQuote = asyncHandler(async (req, res) => {

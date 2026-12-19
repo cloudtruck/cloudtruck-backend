@@ -20,7 +20,8 @@ describe('POST /api/v1/vehicles/:id/verify-external', function () {
     Object.assign(DHBOSS_CONFIG, original);
   });
 
-  afterEach(function () {
+  afterEach(async function () {
+    await Vehicle.deleteMany({}); // vehicleNumber is unique among live vehicles
     if (postStub) {
       postStub.restore();
       postStub = null;

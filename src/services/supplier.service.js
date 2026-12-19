@@ -14,6 +14,7 @@ import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 // A concurrent create can pass the pre-check; the unique index is the backstop.
 const rethrowGstinConflict = (err) => {
   if (err?.code === 11000 && err.keyPattern?.gstin) throw new ApiError(409, 'GSTIN already registered');
+  if (err?.code === 11000 && err.keyPattern?.panNumber) throw new ApiError(409, 'PAN already registered');
   throw err;
 };
 
@@ -25,16 +26,16 @@ class SupplierService {
    * individual: Links an existing Driver record to a new Supplier record.
    *             No new User is created — the driver retains role:'driver' for mobile app access.
    */
-  static async assertGstinAvailable(gstin, { excludeId, session } = {}) {
-    const value = typeof gstin === 'string' ? gstin.trim().toUpperCase() : '';
+  static async assertUnique(field, label, raw, { excludeId, session } = {}) {
+    const value = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
     if (!value) return;
     const query = Supplier.findOne({
-      gstin: value,
+      [field]: value,
       isDeleted: false,
       ...(excludeId && { _id: { $ne: excludeId } }),
     }).select('_id');
     if (session) query.session(session);
-    if (await query) throw new ApiError(409, 'GSTIN already registered');
+    if (await query) throw new ApiError(409, `${label} already registered`);
   }
 
   static async createSupplier(data, actorId) {
@@ -61,7 +62,8 @@ class SupplierService {
 
       try {
         await session.withTransaction(async () => {
-          await SupplierService.assertGstinAvailable(gstin, { session });
+          await SupplierService.assertUnique('gstin', 'GSTIN', gstin, { session });
+          await SupplierService.assertUnique('panNumber', 'PAN', panNumber, { session });
           const existingUser = await User.findOne({ phone: normalizedPhone, role: 'supplier', isDeleted: false }).session(session);
           if (existingUser) {
             throw new ApiError(409, 'Phone number already registered');
@@ -249,7 +251,11 @@ class SupplierService {
     updates.updatedBy = userId;
     if ('gstin' in updates) {
       updates.gstin = updates.gstin?.trim() || null; // '' would collide in the unique index
-      await SupplierService.assertGstinAvailable(updates.gstin, { excludeId: supplier._id });
+      await SupplierService.assertUnique('gstin', 'GSTIN', updates.gstin, { excludeId: supplier._id });
+    }
+    if ('panNumber' in updates) {
+      updates.panNumber = updates.panNumber?.trim() || null;
+      await SupplierService.assertUnique('panNumber', 'PAN', updates.panNumber, { excludeId: supplier._id });
     }
 
     Object.assign(supplier, updates);

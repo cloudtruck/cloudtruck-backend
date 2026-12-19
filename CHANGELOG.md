@@ -2,6 +2,18 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-19 — PAN and vehicle-number unique indexes, duplicate-key 409, strict test index setup
+
+#### Fixed
+- `src/models/supplier.model.js`, `src/models/vehicle.model.js`: the unique `panNumber` and `vehicleNumber` partial indexes used `$ne: null` (unsupported by MongoDB), so neither was ever created. Now `{ $type: 'string' }`, both scoped to `isDeleted: false` (vehicle previously had no `isDeleted` scope; the services already let a deleted vehicle's number be reused). They build on the next startup; existing duplicate live PANs or vehicle numbers make the build fail (logged) until cleaned up.
+- `src/services/supplier.service.js`: `createSupplier`/`updateSupplier` also reject a duplicate PAN with 409 `PAN already registered`. Note: PAN is auto-derived from GSTIN, so a second GSTIN of the same legal entity (other state) is now rejected as a duplicate PAN.
+- `src/middlewares/errorHandler.middleware.js`: a MongoDB duplicate-key error (11000) now returns 409 instead of 500.
+
+#### Changed
+- `test/setup.js`: `startTestDB` fails on any index-build error again (`Promise.all`); all models now build cleanly.
+- `test/vehicle.verifyExternal.spec.js`: clears vehicles after each test (it reused one vehicle number).
+- `test/uniqueIdentity.spec.js`: index creation, PAN create/update/derived/deleted cases, vehicle uniqueness and the 409 mapping.
+
 ### 2026-12-19 — Supplier GSTIN uniqueness (app-level check + working unique index)
 
 #### Fixed

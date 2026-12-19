@@ -8,6 +8,12 @@ import logger from '../utils/logger.js';
 const errorHandler = (err, req, res, next) => {
   let error = err;
 
+  // Unique-index violation (e.g. a concurrent create): 409, not a 500.
+  if (error?.code === 11000 && !(error instanceof ApiError)) {
+    const fields = Object.keys(error.keyPattern || {}).join(', ') || 'value';
+    error = new ApiError(409, `Duplicate ${fields}: already registered`);
+  }
+
   // If error is not an instance of ApiError, convert it
   if (!(error instanceof ApiError)) {
     const statusCode = error.statusCode || 500;

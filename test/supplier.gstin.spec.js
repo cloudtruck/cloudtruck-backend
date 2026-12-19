@@ -28,9 +28,7 @@ describe('Supplier GSTIN uniqueness', function () {
   });
 
   it('has its unique partial index actually created in MongoDB', async function () {
-    // init() rejects on the (separate, known) panNumber index defect, but indexes are built in
-    // declaration order and gstin_1 comes before it.
-    await Supplier.init().catch(() => {});
+    await Supplier.init();
     const idx = (await Supplier.collection.indexes()).find((i) => i.name === 'gstin_1');
     expect(idx, 'gstin_1 index missing').to.exist;
     expect(idx.unique).to.equal(true);

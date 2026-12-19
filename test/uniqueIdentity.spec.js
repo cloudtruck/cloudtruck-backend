@@ -30,9 +30,17 @@ describe('Unique PAN (supplier) and vehicle number indexes', function () {
   it('both indexes are actually created', async function () {
     await Promise.all([Supplier.init(), Vehicle.init()]);
     const pan = (await Supplier.collection.indexes()).find((i) => i.name === 'panNumber_1');
-    const veh = (await Vehicle.collection.indexes()).find((i) => i.name === 'vehicleNumber_1');
+    const veh = (await Vehicle.collection.indexes()).find((i) => i.name === 'vehicleNumber_unique_live');
     expect(pan?.unique, 'panNumber_1').to.equal(true);
-    expect(veh?.unique, 'vehicleNumber_1').to.equal(true);
+    expect(veh?.unique, 'vehicleNumber_unique_live').to.equal(true);
+  });
+
+  it('vehicle unique index still builds when production\'s old plain vehicleNumber_1 index exists', async function () {
+    await Vehicle.collection.dropIndexes();
+    await Vehicle.collection.createIndex({ vehicleNumber: 1 }, { name: 'vehicleNumber_1', background: true });
+    await Vehicle.createIndexes(); // autoIndex only creates, it never drops
+    const names = (await Vehicle.collection.indexes()).map((i) => i.name);
+    expect(names).to.include('vehicleNumber_unique_live');
   });
 
   it('supplier: rejects a duplicate PAN on create and update with 409', async function () {

@@ -4,7 +4,7 @@ import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import { upload } from '../middlewares/upload.middleware.js';
-import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { uploadLimiter, quoteAcceptLimiter } from '../middlewares/rateLimiter.middleware.js';
 import {
   createBookingSchema,
   getBookingsQuerySchema,
@@ -85,7 +85,7 @@ router.patch(
   bookingController.updateBooking
 );
 
-router.patch('/:id/quote/accept', verifyJWT, checkRole('customer'), validate(acceptQuoteSchema), bookingController.acceptQuote);
+router.patch('/:id/quote/accept', verifyJWT, checkRole('customer'), quoteAcceptLimiter, validate(acceptQuoteSchema), bookingController.acceptQuote);
 router.patch('/:id/quote', verifyJWT, checkRole('staff', 'internal', 'super-admin'), requirePermission('booking', 'update'), validate(setQuoteSchema), bookingController.setQuote);
 
 // Routes that are primarily driver/supplier actions: those roles are narrowed to

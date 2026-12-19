@@ -236,6 +236,20 @@ export const paymentLimiter = rateLimit({
 });
 
 /**
+ * Quote Accept Rate Limiter
+ * Customer accept calls on PATCH /bookings/:id/quote/accept
+ * Limits: 20 accept/decline attempts per 15 minutes per user
+ */
+export const quoteAcceptLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Too many quote responses, please try again later',
+  keyGenerator,
+  handler,
+  store: createRedisStore('rl:quote-accept:')
+});
+
+/**
  * API Rate Limiter
  * For general API endpoints
  * Moderate limits for normal operations

@@ -582,3 +582,7 @@ Deploy the backend first, then the web apps. Browser sessions that exist at depl
 
 #### Added
 - `test/notification.sentAt.spec.js` covering both paths.
+
+2026-12-19 | cloudtruck-backend | src/services/booking.service.js, test/booking.cancelAccess.spec.js | customer cancel with a "Quote declined:" reason now requires an open quote (quoted, priced, not accepted), else 409; other cancels and staff unchanged
+2026-12-19 | cloudtruck-backend | src/services/booking.service.js | Refactor only: extracted `findLiveBookingOr404` (setQuote, acceptQuote lookup) and `notifyBestEffort` (best-effort notification try/catch for status, quote, quote-accepted and driver notifications); behavior, messages and payloads unchanged.
+2026-12-19 | cloudtruck-backend | src/middlewares/rateLimiter.middleware.js, src/routes/booking.routes.js | Added quoteAcceptLimiter (20 requests per 15 min per user) on PATCH /bookings/:id/quote/accept

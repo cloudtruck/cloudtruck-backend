@@ -1951,6 +1951,12 @@ class BookingService {
       throw new ApiError(400, 'Cannot cancel booking in current status');
     }
 
+    // Quote declines reuse this route; a customer may only decline a quote that is still open.
+    const isOpenQuote = QUOTABLE_STATUSES.includes(booking.status) && booking.quote?.quotedAt && booking.customerPrice > 0 && !booking.quote.acceptedAt;
+    if (user.role === 'customer' && reason?.startsWith('Quote declined:') && !isOpenQuote) {
+      throw new ApiError(409, 'There is no open quote to decline on this booking');
+    }
+
     const oldStatus = booking.status;
 
     // Update booking

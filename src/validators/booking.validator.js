@@ -114,7 +114,7 @@ export const getBookingsQuerySchema = z.object({
     truckType: z.string().optional(),
     podPending: z.enum(['true', 'false']).optional(),
     awaitingQuote: z.enum(['true', 'false']).optional(),
-    quoteAccepted: z.enum(['true', 'false']).optional(),
+    quoteAccepted: z.literal('true').optional(),
     city: z.string().optional(),
     search: z.string().optional(),
     bookingType: z.string().optional(),

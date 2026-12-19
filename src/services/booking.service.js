@@ -1337,7 +1337,7 @@ class BookingService {
 
   /** The booking's own customer accepts the quote currently on it. */
   static async acceptQuote(bookingId, user) {
-    const booking = await Booking.findOne({
+    let booking = await Booking.findOne({
       $or: [...(mongoose.isValidObjectId(bookingId) ? [{ _id: bookingId }] : []), { bookingId }],
       isDeleted: false,
     });
@@ -1348,8 +1348,21 @@ class BookingService {
     }
     if (booking.quote.acceptedAt) throw new ApiError(409, 'Quote already accepted');
 
-    booking.quote.acceptedAt = new Date();
-    await booking.save();
+    // Atomic: matches only the exact quote that was loaded and not yet accepted, so a staff revision
+    // (or a second accept) landing in between can never get this acceptance attached to it.
+    const accepted = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        status: { $in: QUOTABLE_STATUSES },
+        customerPrice: booking.customerPrice,
+        'quote.quotedAt': booking.quote.quotedAt,
+        'quote.acceptedAt': { $exists: false },
+      },
+      { $set: { 'quote.acceptedAt': new Date() } },
+      { new: true }
+    );
+    if (!accepted) throw new ApiError(409, 'This quote changed or was already accepted. Please review it again.');
+    booking = accepted;
     await AuditLog.create({
       user: user._id,
       action: 'UPDATE_BOOKING_DETAILS',

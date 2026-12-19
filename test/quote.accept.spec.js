@@ -55,7 +55,7 @@ describe('customer accepts or declines a quote', function () {
     notifyStub.resolves();
   });
 
-  it('is idempotent-safe: a second accept is a 409', async function () {
+  it('a second accept is a 409', async function () {
     const b = await newBooking();
     await accept(b).expect(200);
     await accept(b).expect(409);
@@ -68,8 +68,26 @@ describe('customer accepts or declines a quote', function () {
     await accept(await newBooking({ customerPrice: 0, quote: undefined })).expect(409);
   });
 
-  it('rejects a booking past review (409)', async function () {
+  it('rejects a cancelled booking (409)', async function () {
     await accept(await newBooking({ status: 'cancelled' })).expect(409);
+  });
+
+  it('two simultaneous accepts: exactly one wins, staff is notified once', async function () {
+    const b = await newBooking();
+    const [r1, r2] = await Promise.all([accept(b), accept(b)]);
+    expect([r1.status, r2.status].sort()).to.deep.equal([200, 409]);
+    expect(notifyStub.callCount).to.equal(1);
+  });
+
+  it('an accept racing a revision never lands on the revised quote', async function () {
+    const b = await newBooking();
+    const [acc] = await Promise.all([
+      accept(b),
+      request(app).patch(`/api/v1/bookings/${b._id}/quote`).set('Authorization', staffAuth).send({ price: 99000 }),
+    ]);
+    const after = await Booking.findById(b._id);
+    // Whichever order won: an acceptance may exist only if it was recorded on the original 45000 quote.
+    if (after.customerPrice === 99000) expect(after.quote.acceptedAt, `accept status ${acc.status}`).to.equal(undefined);
   });
 
   it('a staff revision clears the acceptance', async function () {

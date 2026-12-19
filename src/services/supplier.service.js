@@ -12,7 +12,7 @@ import cloudinary from '../config/cloudinary.js';
 import { ACTIVE_BOOKING_STATUSES } from '../config/constants.js';
 
 // A concurrent create can pass the pre-check; the unique index is the backstop.
-const rethrowGstinConflict = (err) => {
+const rethrowIdentityConflict = (err) => {
   if (err?.code === 11000 && err.keyPattern?.gstin) throw new ApiError(409, 'GSTIN already registered');
   if (err?.code === 11000 && err.keyPattern?.panNumber) throw new ApiError(409, 'PAN already registered');
   throw err;
@@ -43,9 +43,7 @@ class SupplierService {
       supplierType,
       displayName,
       companyName,
-      gstin,
       companyRegistrationNumber,
-      panNumber,
       aadharNumber,
       driverId, // required for individual
       phone,
@@ -53,6 +51,9 @@ class SupplierService {
       city,
       bankDetails,
     } = data;
+    // '' would be indexed (and collide) by the unique partial indexes; store absent as null
+    const gstin = data.gstin?.trim() || null;
+    const panNumber = data.panNumber?.trim() || null;
 
     if (supplierType === 'company') {
       // Check phone not already in use
@@ -100,7 +101,7 @@ class SupplierService {
             city,
             bankDetails,
             createdBy: actorId,
-          }], { session }).catch(rethrowGstinConflict);
+          }], { session }).catch(rethrowIdentityConflict);
           supplier = createdSupplier;
         });
       } finally {
@@ -259,7 +260,7 @@ class SupplierService {
     }
 
     Object.assign(supplier, updates);
-    await supplier.save().catch(rethrowGstinConflict);
+    await supplier.save().catch(rethrowIdentityConflict);
 
     await AuditLog.create({
       action: 'supplier.updated',

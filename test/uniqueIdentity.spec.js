@@ -18,6 +18,8 @@ const vehicle = (vehicleNumber) => ({
   height: { value: 8, unit: 'ft' }, length: { value: 20, unit: 'ft' }, capacity: { value: 10, unit: 'tons' }, expiryDates: { insurance: new Date('2030-01-01') },
 });
 
+const rejection = (promise) => promise.then(() => { throw new Error('expected a rejection'); }, (err) => err);
+
 describe('Unique PAN (supplier) and vehicle number indexes', function () {
   let actor;
   before(startTestDB);
@@ -38,34 +40,33 @@ describe('Unique PAN (supplier) and vehicle number indexes', function () {
   it('vehicle unique index still builds when production\'s old plain vehicleNumber_1 index exists', async function () {
     await Vehicle.collection.dropIndexes();
     await Vehicle.collection.createIndex({ vehicleNumber: 1 }, { name: 'vehicleNumber_1', background: true });
-    await Vehicle.createIndexes(); // autoIndex only creates, it never drops
-    const names = (await Vehicle.collection.indexes()).map((i) => i.name);
-    expect(names).to.include('vehicleNumber_unique_live');
+    try {
+      await Vehicle.createIndexes(); // autoIndex only creates, it never drops
+      const names = (await Vehicle.collection.indexes()).map((i) => i.name);
+      expect(names).to.include('vehicleNumber_unique_live');
+    } finally {
+      await Vehicle.syncIndexes(); // leave the shared test DB as the schema defines it
+    }
   });
 
   it('supplier: rejects a duplicate PAN on create and update with 409', async function () {
     await SupplierService.createSupplier(company({ panNumber: 'abcde1234f' }), actor._id);
-    try {
-      await SupplierService.createSupplier(company({ panNumber: 'ABCDE1234F' }), actor._id);
-      expect.fail('should have thrown');
-    } catch (err) { expect(err.statusCode).to.equal(409); expect(err.message).to.match(/PAN/); }
+    const dup = await rejection(SupplierService.createSupplier(company({ panNumber: 'ABCDE1234F' }), actor._id));
+    expect(dup.statusCode).to.equal(409);
+    expect(dup.message).to.match(/PAN/);
     const b = await SupplierService.createSupplier(company(), actor._id);
-    try {
-      await SupplierService.updateSupplier(b._id, { panNumber: 'ABCDE1234F' }, actor._id);
-      expect.fail('should have thrown');
-    } catch (err) { expect(err.statusCode).to.equal(409); }
+    expect((await rejection(SupplierService.updateSupplier(b._id, { panNumber: 'ABCDE1234F' }, actor._id))).statusCode).to.equal(409);
   });
 
   it('supplier: a PAN derived from a second GSTIN of the same entity is rejected with 409', async function () {
     await SupplierService.createSupplier(company({ gstin: '27AAPFU0939F1ZV' }), actor._id);
-    try {
-      await SupplierService.createSupplier(company({ gstin: '24AAPFU0939F1ZV' }), actor._id); // same PAN, other state
-      expect.fail('should have thrown');
-    } catch (err) { expect(err.statusCode).to.equal(409); }
+    // same PAN, other state: caught by the unique index (PAN is derived in the model hook)
+    expect((await rejection(SupplierService.createSupplier(company({ gstin: '24AAPFU0939F1ZV' }), actor._id))).statusCode).to.equal(409);
   });
 
-  it('supplier: many without a PAN, and a deleted supplier\'s PAN is reusable', async function () {
-    await SupplierService.createSupplier(company(), actor._id);
+  it('supplier: a blank PAN is stored as null (not indexed), and a deleted supplier\'s PAN is reusable', async function () {
+    await SupplierService.createSupplier(company({ panNumber: '' }), actor._id);
+    await SupplierService.createSupplier(company({ panNumber: '  ' }), actor._id);
     const a = await SupplierService.createSupplier(company({ panNumber: 'ABCDE1234F' }), actor._id);
     await Supplier.updateOne({ _id: a._id }, { isDeleted: true });
     const again = await SupplierService.createSupplier(company({ panNumber: 'ABCDE1234F' }), actor._id);
@@ -81,11 +82,12 @@ describe('Unique PAN (supplier) and vehicle number indexes', function () {
     expect(await Vehicle.create(vehicle('MH12AB1234'))).to.exist;
   });
 
-  it('error handler maps a duplicate-key error to 409 instead of 500', function () {
+  it('error handler maps a duplicate-key error to 409 without leaking field names', function () {
     let status; let body;
     const res = { status(s) { status = s; return this; }, json(b) { body = b; } };
     errorHandler({ code: 11000, keyPattern: { vehicleNumber: 1 }, message: 'E11000' }, { originalUrl: '/x', method: 'POST' }, res, () => {});
     expect(status).to.equal(409);
-    expect(body.message).to.match(/vehicleNumber/);
+    expect(body.message).to.equal('This record already exists');
+    expect(body.message).to.not.match(/vehicleNumber/);
   });
 });

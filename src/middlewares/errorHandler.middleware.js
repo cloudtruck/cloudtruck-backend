@@ -8,10 +8,12 @@ import logger from '../utils/logger.js';
 const errorHandler = (err, req, res, next) => {
   let error = err;
 
-  // Unique-index violation (e.g. a concurrent create): 409, not a 500.
+  // Unique-index violation (e.g. a concurrent create): 409, not a 500. The client gets a generic
+  // message (no internal field names); the fields are logged below.
+  let duplicateFields;
   if (error?.code === 11000 && !(error instanceof ApiError)) {
-    const fields = Object.keys(error.keyPattern || {}).join(', ') || 'value';
-    error = new ApiError(409, `Duplicate ${fields}: already registered`);
+    duplicateFields = Object.keys(error.keyPattern || {});
+    error = new ApiError(409, 'This record already exists');
   }
 
   // If error is not an instance of ApiError, convert it
@@ -35,7 +37,8 @@ const errorHandler = (err, req, res, next) => {
       message: error.message,
       url: req.originalUrl,
       method: req.method,
-      statusCode: error.statusCode
+      statusCode: error.statusCode,
+      ...(duplicateFields && { duplicateFields })
     });
   }
 

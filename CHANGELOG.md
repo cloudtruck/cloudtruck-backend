@@ -2,6 +2,11 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-19 — Truck catalog script
+
+#### Added
+- `src/scripts/set-truck-catalog.js`: sets 12 trucks in fixed order with new renders (Cloudinary), adds 40ft Trailer, 40ft Low Bed Trailer, 30 Ton, 18 MT, renames 22ft-odc to 32ft ODC, hides all other truck types. Dry run by default, `--apply` to write.
+
 ### 2026-12-19 — Customer accepts or declines a quote
 
 #### Added

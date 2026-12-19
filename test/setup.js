@@ -20,11 +20,21 @@ const ensureServer = () => {
   return starting;
 };
 
+// Start (once), connect, and wait for autoIndex builds so unique-index assertions don't race them.
+// Also run from the root hook so the slow first call is covered by its long timeout, not a spec's 10s.
+const connectAndIndex = async () => {
+  await ensureServer();
+  if (mongoose.connection.readyState === 0) {
+    await mongoose.connect(mongoServer.getUri());
+  }
+  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
+};
+
 // Root hooks: pay the one-time startup cost with a generous timeout, and stop
 // the server once, after every spec has finished.
 before(async function () {
   this.timeout(120000);
-  await ensureServer();
+  await connectAndIndex();
 });
 after(async function () {
   this.timeout(30000);
@@ -32,14 +42,7 @@ after(async function () {
   await mongoServer?.stop().catch(() => {});
 });
 
-export const startTestDB = async () => {
-  await ensureServer();
-  if (mongoose.connection.readyState === 0) {
-    await mongoose.connect(mongoServer.getUri());
-  }
-  // Wait for autoIndex builds so unique-index assertions don't race them.
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-};
+export const startTestDB = connectAndIndex;
 
 // Empty every collection but keep the connection, collections and indexes, so
 // the next spec file starts clean without a server restart.

@@ -80,6 +80,23 @@ async function sendBookingQuoteNotification(booking) {
   }
 }
 
+async function sendQuoteAcceptedNotification(booking) {
+  try {
+    if (!booking.quote?.quotedBy) return;
+    await NotificationService.sendNotification({
+      recipient: booking.quote.quotedBy,
+      type: 'booking_quote_accepted',
+      title: 'Customer accepted the quote',
+      message: `Booking ${booking.bookingId}: ₹${booking.customerPrice.toLocaleString('en-IN')} accepted`,
+      entityType: 'booking',
+      entityId: booking._id,
+      channels: ['push', 'in-app'],
+    });
+  } catch (err) {
+    logger.warn(`Booking ${booking.bookingId} quote-accepted staff notification failed: ${err.message}`);
+  }
+}
+
 async function sendDriverBookingNotification(booking, driverOrQuery, status) {
   if (!['assigned', 'cancelled'].includes(status)) return;
   try {
@@ -624,7 +641,8 @@ class BookingService {
       city,
       search,
       bookingType,
-      awaitingQuote
+      awaitingQuote,
+      quoteAccepted
     } = filters;
 
     const { maskCustomer = false } = options;
@@ -640,6 +658,11 @@ class BookingService {
     if (awaitingQuote === true) {
       query.customerPrice = { $in: [0, null] };
       // Same statuses setQuote accepts, so every queued booking can actually be quoted.
+      query.$and = [...(query.$and || []), { status: { $in: QUOTABLE_STATUSES } }];
+    }
+
+    if (quoteAccepted === true) {
+      query['quote.acceptedAt'] = { $type: 'date' };
       query.$and = [...(query.$and || []), { status: { $in: QUOTABLE_STATUSES } }];
     }
 
@@ -1309,6 +1332,45 @@ class BookingService {
       changes: { before, after: { customerPrice: price, quote: booking.quote.toObject?.() || booking.quote } },
     });
     await sendBookingQuoteNotification(booking);
+    return booking;
+  }
+
+  /** The booking's own customer accepts the quote currently on it. */
+  static async acceptQuote(bookingId, user) {
+    let booking = await Booking.findOne({
+      $or: [...(mongoose.isValidObjectId(bookingId) ? [{ _id: bookingId }] : []), { bookingId }],
+      isDeleted: false,
+    });
+    if (!booking) throw new ApiError(404, 'Booking not found');
+    await assertBookingAccess(user, booking);
+    if (!QUOTABLE_STATUSES.includes(booking.status) || !booking.quote?.quotedAt || !(booking.customerPrice > 0)) {
+      throw new ApiError(409, 'There is no open quote to accept on this booking');
+    }
+    if (booking.quote.acceptedAt) throw new ApiError(409, 'Quote already accepted');
+
+    // Atomic: matches only the exact quote that was loaded and not yet accepted, so a staff revision
+    // (or a second accept) landing in between can never get this acceptance attached to it.
+    const accepted = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        status: { $in: QUOTABLE_STATUSES },
+        customerPrice: booking.customerPrice,
+        'quote.quotedAt': booking.quote.quotedAt,
+        'quote.acceptedAt': { $exists: false },
+      },
+      { $set: { 'quote.acceptedAt': new Date() } },
+      { new: true }
+    );
+    if (!accepted) throw new ApiError(409, 'This quote changed or was already accepted. Please review it again.');
+    booking = accepted;
+    await AuditLog.create({
+      user: user._id,
+      action: 'UPDATE_BOOKING_DETAILS',
+      entityType: 'booking',
+      entityId: booking._id,
+      changes: { after: { quoteAcceptedAt: booking.quote.acceptedAt, customerPrice: booking.customerPrice } },
+    });
+    await sendQuoteAcceptedNotification(booking);
     return booking;
   }
 

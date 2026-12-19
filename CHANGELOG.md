@@ -2,6 +2,15 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-19 — Customer accepts or declines a quote
+
+#### Added
+- `PATCH /bookings/:id/quote/accept` (customer role, own booking only): sets `quote.acceptedAt` on an open quote (created/under-review, priced); 409 if there is no open quote or it is already accepted. Notifies the staff member who quoted (`booking_quote_accepted`, push + in-app, best-effort). Acceptance is one atomic update matched on the exact quote that was loaded, so two simultaneous accepts yield one 200 and one 409, and an accept can never land on a quote revised in the meantime. A staff revision (`PATCH /:id/quote`) replaces `quote` and so clears the acceptance.
+- `GET /bookings?quoteAccepted=true` (staff list; only `true` is accepted): accepted quotes still awaiting confirmation.
+- `mapBooking` now returns `quoteStatus` (`null` | `'quoted'` | `'accepted'`) to every caller. The quote author and note stay staff-only.
+- Decline reuses `POST /bookings/:id/cancel`, which already requires a reason of at least 5 characters.
+- `src/models/booking.model.js`, `src/services/booking.service.js`, `src/controllers/booking.controller.js`, `src/routes/booking.routes.js`, `src/validators/booking.validator.js`, `test/quote.accept.spec.js`.
+
 ### 2026-12-19 — PAN and vehicle-number unique indexes, duplicate-key 409, strict test index setup
 
 #### Fixed

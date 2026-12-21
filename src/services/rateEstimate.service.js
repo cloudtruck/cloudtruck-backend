@@ -36,8 +36,11 @@ class RateEstimateService {
 
     const typeByKey = new Map(types.map((type) => [type.key, type]));
 
-    return rates
-      .filter((rate) => typeByKey.has(rate.truckType))
+    // typeByKey is built from the displayOrder-sorted types, so iterate it for order.
+    const rateByKey = new Map(rates.map((rate) => [rate.truckType, rate]));
+    return types
+      .filter((type) => rateByKey.has(type.key))
+      .map((type) => rateByKey.get(type.key))
       .map((rate) => ({
         truckType: rate.truckType,
         displayName: typeByKey.get(rate.truckType).displayName,

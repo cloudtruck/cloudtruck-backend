@@ -46,10 +46,19 @@ const bookingStatusNotifications = {
 };
 
 // Notifications are best-effort: a failure here must never undo or fail a committed status change.
+// `label` only feeds the warning log line.
+async function notifyBestEffort(booking, label, send) {
+  try {
+    await send();
+  } catch (err) {
+    logger.warn(`Booking ${booking.bookingId} ${label} failed: ${err.message}`);
+  }
+}
+
 async function sendBookingStatusNotification(booking, status) {
   const notification = bookingStatusNotifications[status];
   if (!notification) return;
-  try {
+  await notifyBestEffort(booking, `${status} customer notification`, async () => {
     await NotificationService.sendNotification({
       recipient: await customerUserId(booking.customer),
       type: `booking_${status}`,
@@ -59,13 +68,11 @@ async function sendBookingStatusNotification(booking, status) {
       entityId: booking._id,
       channels: ['push', 'in-app'],
     });
-  } catch (err) {
-    logger.warn(`Booking ${booking.bookingId} ${status} customer notification failed: ${err.message}`);
-  }
+  });
 }
 
 async function sendBookingQuoteNotification(booking) {
-  try {
+  await notifyBestEffort(booking, 'quote customer notification', async () => {
     await NotificationService.sendNotification({
       recipient: await customerUserId(booking.customer),
       type: 'booking_quoted',
@@ -75,13 +82,11 @@ async function sendBookingQuoteNotification(booking) {
       entityId: booking._id,
       channels: ['push', 'in-app'],
     });
-  } catch (err) {
-    logger.warn(`Booking ${booking.bookingId} quote customer notification failed: ${err.message}`);
-  }
+  });
 }
 
 async function sendQuoteAcceptedNotification(booking) {
-  try {
+  await notifyBestEffort(booking, 'quote-accepted staff notification', async () => {
     if (!booking.quote?.quotedBy) return;
     await NotificationService.sendNotification({
       recipient: booking.quote.quotedBy,
@@ -92,14 +97,12 @@ async function sendQuoteAcceptedNotification(booking) {
       entityId: booking._id,
       channels: ['push', 'in-app'],
     });
-  } catch (err) {
-    logger.warn(`Booking ${booking.bookingId} quote-accepted staff notification failed: ${err.message}`);
-  }
+  });
 }
 
 async function sendDriverBookingNotification(booking, driverOrQuery, status) {
   if (!['assigned', 'cancelled'].includes(status)) return;
-  try {
+  await notifyBestEffort(booking, `${status} driver notification`, async () => {
     const driver = await driverOrQuery;
     if (!driver?.user) return;
     await NotificationService.sendNotification({
@@ -113,9 +116,17 @@ async function sendDriverBookingNotification(booking, driverOrQuery, status) {
       entityId: booking._id,
       channels: ['in-app'],
     });
-  } catch (err) {
-    logger.warn(`Booking ${booking.bookingId} ${status} driver notification failed: ${err.message}`);
-  }
+  });
+}
+
+// Live booking by Mongo _id or public bookingId; 404 when missing or soft-deleted.
+async function findLiveBookingOr404(bookingId) {
+  const booking = await Booking.findOne({
+    $or: [...(mongoose.isValidObjectId(bookingId) ? [{ _id: bookingId }] : []), { bookingId }],
+    isDeleted: false,
+  });
+  if (!booking) throw new ApiError(404, 'Booking not found');
+  return booking;
 }
 
 const STAFF_ROLES = ['staff', 'internal', 'super-admin'];
@@ -1310,11 +1321,7 @@ class BookingService {
   }
 
   static async setQuote(bookingId, { price, note }, user) {
-    const booking = await Booking.findOne({
-      $or: [...(mongoose.isValidObjectId(bookingId) ? [{ _id: bookingId }] : []), { bookingId }],
-      isDeleted: false,
-    });
-    if (!booking) throw new ApiError(404, 'Booking not found');
+    const booking = await findLiveBookingOr404(bookingId);
     if (!QUOTABLE_STATUSES.includes(booking.status)) {
       throw new ApiError(409, 'Cannot quote booking in its current status');
     }
@@ -1337,11 +1344,7 @@ class BookingService {
 
   /** The booking's own customer accepts the quote currently on it. */
   static async acceptQuote(bookingId, user) {
-    let booking = await Booking.findOne({
-      $or: [...(mongoose.isValidObjectId(bookingId) ? [{ _id: bookingId }] : []), { bookingId }],
-      isDeleted: false,
-    });
-    if (!booking) throw new ApiError(404, 'Booking not found');
+    let booking = await findLiveBookingOr404(bookingId);
     await assertBookingAccess(user, booking);
     if (!QUOTABLE_STATUSES.includes(booking.status) || !booking.quote?.quotedAt || !(booking.customerPrice > 0)) {
       throw new ApiError(409, 'There is no open quote to accept on this booking');
@@ -1949,6 +1952,12 @@ class BookingService {
     // Check if cancellation is allowed
     if (['delivered', 'pod-received', 'closed', 'cancelled'].includes(booking.status)) {
       throw new ApiError(400, 'Cannot cancel booking in current status');
+    }
+
+    // Quote declines reuse this route; a customer may only decline a quote that is still open.
+    const isOpenQuote = QUOTABLE_STATUSES.includes(booking.status) && booking.quote?.quotedAt && booking.customerPrice > 0 && !booking.quote.acceptedAt;
+    if (user.role === 'customer' && reason?.startsWith('Quote declined:') && !isOpenQuote) {
+      throw new ApiError(409, 'There is no open quote to decline on this booking');
     }
 
     const oldStatus = booking.status;

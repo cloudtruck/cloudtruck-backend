@@ -134,3 +134,94 @@ describe('POST /bookings/:id/cancel access (C9)', function () {
     expect(res.status).to.equal(200);
   });
 });
+
+// Quote decline reuses POST /:id/cancel with a 'Quote declined:' reason. Customers may only
+// decline a quote that is still open (quoted, priced, not accepted); other cancels are unchanged.
+describe('POST /bookings/:id/cancel quote decline gate', function () {
+  let customerUserId;
+  let customerAuth;
+  let staffCancelAuth;
+  let customerId;
+
+  const quoteBookingFixture = (overrides) => ({
+    bookingId: `BKQD${uniq()}`,
+    customer: customerId,
+    pickup: { city: 'CityA', address: 'Addr', location: { type: 'Point', coordinates: [77.5946, 12.9716] } },
+    drop: { city: 'CityB', address: 'Addr', location: { type: 'Point', coordinates: [77.7046, 12.9716] } },
+    materialType: 'FMCG',
+    weight: { value: 1, unit: 'tons' },
+    truckTypeNeeded: '17ft',
+    bodyType: 'open',
+    advanceRequired: 0,
+    loadDate: new Date(),
+    loadTime: '10:00',
+    status: 'created',
+    ...overrides,
+  });
+
+  const openQuote = () => ({ customerPrice: 45000, quote: { quotedAt: new Date() } });
+
+  before(async function () {
+    await startTestDB();
+    const user = await User.create({ role: 'customer', status: 'active', phone: `+15584${uniq().slice(-6)}` });
+    const customer = await Customer.create({ user: user._id, companyName: 'QuoteDeclineCo' });
+    customerUserId = user._id;
+    customerId = customer._id;
+    customerAuth = `Bearer ${user.generateAccessToken()}`;
+
+    const cancelPerm = await Permission.findOneAndUpdate(
+      { key: 'booking.cancel' },
+      { key: 'booking.cancel', name: 'booking.cancel', resource: 'booking', action: 'cancel', isActive: true },
+      { upsert: true, new: true }
+    );
+    const cancelUser = await User.create({ role: 'staff', status: 'active' });
+    await Staff.create({ user: cancelUser._id, name: `QDCancel ${uniq()}`, permissions: [cancelPerm._id] });
+    staffCancelAuth = `Bearer ${cancelUser.generateAccessToken()}`;
+  });
+
+  after(async function () {
+    await stopTestDB();
+  });
+
+  const decline = (bookingDoc, auth, reason = 'Quote declined: price too high') =>
+    request(app)
+      .post(`/api/v1/bookings/${bookingDoc._id}/cancel`)
+      .set('Authorization', auth)
+      .send({ reason });
+
+  it('lets the customer decline an open quote', async function () {
+    const b = await Booking.create(quoteBookingFixture(openQuote()));
+    const res = await decline(b, customerAuth);
+    expect(res.status).to.equal(200);
+    expect((await Booking.findById(b._id).lean()).status).to.equal('cancelled');
+  });
+
+  it('rejects a customer quote decline on a booking with no quote with 409', async function () {
+    const b = await Booking.create(quoteBookingFixture({}));
+    const res = await decline(b, customerAuth);
+    expect(res.status).to.equal(409);
+    expect((await Booking.findById(b._id).lean()).status).to.equal('created');
+  });
+
+  it('rejects a customer quote decline on an already accepted quote with 409', async function () {
+    const b = await Booking.create(quoteBookingFixture({
+      customerPrice: 45000,
+      quote: { quotedAt: new Date(), acceptedAt: new Date() },
+    }));
+    const res = await decline(b, customerAuth);
+    expect(res.status).to.equal(409);
+    expect((await Booking.findById(b._id).lean()).status).to.equal('created');
+  });
+
+  it('keeps ordinary customer cancels unchanged on a booking with no quote', async function () {
+    const b = await Booking.create(quoteBookingFixture({}));
+    const res = await decline(b, customerAuth, 'changed plans');
+    expect(res.status).to.equal(200);
+  });
+
+  it('keeps staff quote-decline reason cancels unchanged on a booking with no quote', async function () {
+    const b = await Booking.create(quoteBookingFixture({}));
+    const res = await decline(b, staffCancelAuth);
+    expect(res.status).to.equal(200);
+  });
+});

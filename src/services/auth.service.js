@@ -56,7 +56,7 @@ class AuthService {
       phone = normalizePhone(phone);
 
       // Find or create user (identity is phone + role)
-      let user = await User.findOne({ phone, role, isDeleted: false });
+      let user = await User.findOne({ phone, role, isDeleted: false }).select('+pin');
       let created = false;
 
       if (!user) {
@@ -72,7 +72,7 @@ class AuthService {
         } catch (err) {
           if (err?.code !== 11000) throw err;
           // Concurrent create for the same (phone, role): continue as login if it now exists
-          user = await User.findOne({ phone, role, isDeleted: false });
+          user = await User.findOne({ phone, role, isDeleted: false }).select('+pin');
           if (!user) {
             throw new ApiError(409, 'An account with this phone number and role already exists');
           }
@@ -155,40 +155,177 @@ class AuthService {
         );
       }
 
-      // Generate tokens
-      const accessToken = user.generateAccessToken();
-      const refreshToken = user.generateRefreshToken();
-
-      // Store refresh token hash
-      const tokenHash = crypto
-        .createHash('sha256')
-        .update(refreshToken)
-        .digest('hex');
-
-      await RefreshToken.create({
-        user: user._id,
-        tokenHash,
-        deviceInfo: {
-          model: deviceInfo.deviceModel,
-          os: deviceInfo.os,
-          appVersion: deviceInfo.appVersion
-        },
-        ipAddress: deviceInfo.ipAddress,
-        expiresAt: this.getExpiryDate(process.env.REFRESH_TOKEN_EXPIRY || '30d')
-      });
-
-      // Remove sensitive data
-      const userObject = user.toObject();
-      delete userObject.password;
-
-      return {
-        user: userObject,
-        accessToken,
-        refreshToken
-      };
+      return await this.issueSession(user, deviceInfo);
     } catch (error) {
       throw error;
     }
+  }
+
+  /**
+   * Mint tokens for an authenticated user and return the safe user object.
+   * `hasPin` tells clients whether to prompt for PIN setup after OTP login.
+   */
+  static async issueSession(user, deviceInfo = {}) {
+    const accessToken = user.generateAccessToken();
+    const refreshToken = user.generateRefreshToken();
+
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(refreshToken)
+      .digest('hex');
+
+    await RefreshToken.create({
+      user: user._id,
+      tokenHash,
+      deviceInfo: {
+        model: deviceInfo.deviceModel,
+        os: deviceInfo.os,
+        appVersion: deviceInfo.appVersion
+      },
+      ipAddress: deviceInfo.ipAddress,
+      expiresAt: this.getExpiryDate(process.env.REFRESH_TOKEN_EXPIRY || '30d')
+    });
+
+    const userObject = user.toObject();
+    delete userObject.password;
+    delete userObject.pin;
+    userObject.hasPin = !!user.pin;
+
+    return {
+      user: userObject,
+      accessToken,
+      refreshToken
+    };
+  }
+
+  /**
+   * Mobile Login with phone + 4-digit PIN
+   */
+  static async pinLogin(phone, role, pin, deviceInfo = {}) {
+    if (!phone || !pin) {
+      throw new ApiError(400, 'Phone number and PIN are required');
+    }
+
+    phone = normalizePhone(phone);
+    const user = await User.findOne({ phone, role, isDeleted: false }).select('+pin');
+
+    if (!user || !user.pin) {
+      throw new ApiError(401, 'Incorrect phone number or PIN');
+    }
+
+    this.assertUserCanAuthenticate(user);
+
+    const isValid = await user.comparePin(pin);
+    if (!isValid) {
+      await user.incLoginAttempts();
+      throw new ApiError(401, 'Incorrect phone number or PIN');
+    }
+
+    await user.resetLoginAttempts();
+
+    if (deviceInfo.fcmToken && user.fcmToken !== deviceInfo.fcmToken) {
+      user.fcmToken = deviceInfo.fcmToken;
+    }
+    user.lastLogin = new Date();
+    user.sessionMeta = {
+      deviceModel: deviceInfo.deviceModel,
+      lastIp: deviceInfo.ipAddress
+    };
+    await user.save();
+
+    if (deviceInfo.fcmToken) {
+      await User.updateMany(
+        { phone, role: { $ne: role }, isDeleted: false, fcmToken: deviceInfo.fcmToken },
+        { $unset: { fcmToken: 1 } }
+      );
+    }
+
+    return this.issueSession(user, deviceInfo);
+  }
+
+  /**
+   * Set the first PIN (after OTP login). Refuses to overwrite an existing PIN.
+   */
+  static async setPin(userId, pin) {
+    const user = await User.findById(userId).select('+pin');
+    if (!user || user.isDeleted) {
+      throw new ApiError(404, 'User not found');
+    }
+    if (user.pin) {
+      throw new ApiError(400, 'PIN is already set for this account');
+    }
+
+    user.pin = pin;
+    await user.save();
+    await user.resetLoginAttempts();
+
+    return { hasPin: true };
+  }
+
+  /**
+   * Change PIN from Settings. Requires the current PIN; revokes other sessions.
+   */
+  static async changePin(userId, currentPin, newPin) {
+    const user = await User.findById(userId).select('+pin');
+    if (!user || user.isDeleted) {
+      throw new ApiError(404, 'User not found');
+    }
+    if (user.isLocked) {
+      throw new ApiError(403, 'Account locked due to multiple failed login attempts');
+    }
+    if (!user.pin) {
+      throw new ApiError(400, 'No PIN is set for this account');
+    }
+
+    const isValid = await user.comparePin(currentPin);
+    if (!isValid) {
+      await user.incLoginAttempts();
+      throw new ApiError(401, 'Current PIN is incorrect');
+    }
+
+    user.pin = newPin;
+    await user.save();
+    await user.resetLoginAttempts();
+
+    // Same policy as password change: a credential change signs out other sessions.
+    await this.logoutAllDevices(userId);
+
+    return { hasPin: true };
+  }
+
+  /**
+   * Forgot PIN: OTP was already verified by the caller. Log the user in and set
+   * the new PIN in one step.
+   */
+  static async resetPinAfterOtp(phone, role, newPin, deviceInfo = {}) {
+    const result = await this.mobileLogin(phone, role, deviceInfo);
+
+    const user = await User.findById(result.user._id).select('+pin');
+    if (!user) {
+      throw new ApiError(404, 'User not found');
+    }
+
+    user.pin = newPin;
+    await user.save();
+    await user.resetLoginAttempts();
+
+    result.user.hasPin = true;
+    return result;
+  }
+
+  /**
+   * Return the current user with the non-sensitive `hasPin` flag.
+   */
+  static async getUserProfile(userId) {
+    const user = await User.findById(userId).select('+pin');
+    if (!user) {
+      throw new ApiError(404, 'User not found');
+    }
+    const userObject = user.toObject();
+    delete userObject.password;
+    delete userObject.pin;
+    userObject.hasPin = !!user.pin;
+    return userObject;
   }
 
   /**
@@ -445,7 +582,7 @@ class AuthService {
       }
 
       // Get user
-      const user = await User.findById(decoded._id);
+      const user = await User.findById(decoded._id).select('+pin');
       this.assertUserCanAuthenticate(user);
 
       // Generate new tokens
@@ -468,8 +605,10 @@ class AuthService {
 
       // The admin keeps its access token in memory only, so a page reload restores the
       // session from this response: return the fresh profile, as login does.
+      const userObject = user.toJSON();
+      userObject.hasPin = !!user.pin;
       return {
-        user: user.toJSON(),
+        user: userObject,
         accessToken: newAccessToken,
         refreshToken: newRefreshToken
       };

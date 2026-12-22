@@ -197,6 +197,22 @@ export const otpVerifyLimiter = rateLimit({
 });
 
 /**
+ * PIN Login Rate Limiter
+ * Only failed attempts count (successful logins are not limited here; the
+ * per-account lockout handles those). Limits: 10 failed PIN logins per 15
+ * minutes per phone number.
+ */
+export const pinLoginLimiter = rateLimit({
+  windowMs: envInt('PIN_LOGIN_WINDOW_MS', 15 * 60 * 1000),
+  limit: () => envInt('PIN_LOGIN_LIMIT', 10),
+  message: 'Too many PIN login attempts for this phone number, please try again later',
+  skipSuccessfulRequests: true,
+  keyGenerator: otpPhoneKey('pin:login:'),
+  handler: otpRateLimitHandler('Too many PIN attempts. Please try again in a few minutes.'),
+  store: createRedisStore('rl:pin-login:')
+});
+
+/**
  * File Upload Rate Limiter
  * For document/image upload endpoints
  * Moderate limits to prevent storage abuse

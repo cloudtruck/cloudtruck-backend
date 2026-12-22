@@ -32,6 +32,68 @@ export const verifyOTPSchema = z.object({
   })
 });
 
+const mobileDeviceInfoSchema = z.object({
+  fcmToken: z.string().optional(),
+  deviceModel: z.string().optional(),
+  os: z.string().optional(),
+  appVersion: z.string().optional(),
+  ipAddress: z.string().optional()
+}).optional();
+
+const pinSchema = z.string().regex(/^\d{4}$/, 'PIN must be exactly 4 digits');
+
+/**
+ * PIN Login Validator
+ * POST /api/v1/auth/pin/login
+ */
+export const pinLoginSchema = z.object({
+  body: z.object({
+    phone: z.string().min(10, 'Phone number must be at least 10 digits'),
+    pin: pinSchema,
+    role: z.enum(['customer', 'driver', 'supplier'], {
+      errorMap: () => ({ message: 'Role must be customer, driver, or supplier' })
+    }),
+    deviceInfo: mobileDeviceInfoSchema
+  })
+});
+
+/**
+ * Set PIN Validator (first-time, after OTP login)
+ * POST /api/v1/auth/pin/set
+ */
+export const setPinSchema = z.object({
+  body: z.object({
+    pin: pinSchema
+  })
+});
+
+/**
+ * Change PIN Validator (from Settings)
+ * POST /api/v1/auth/pin/change
+ */
+export const changePinSchema = z.object({
+  body: z.object({
+    currentPin: pinSchema,
+    newPin: pinSchema
+  })
+});
+
+/**
+ * Reset PIN Validator (forgot PIN, requires OTP)
+ * POST /api/v1/auth/pin/reset
+ */
+export const resetPinSchema = z.object({
+  body: z.object({
+    phone: z.string().min(10, 'Phone number must be at least 10 digits'),
+    otp: z.string().min(4, 'OTP must be at least 4 digits').max(6, 'OTP must be at most 6 digits'),
+    newPin: pinSchema,
+    role: z.enum(['customer', 'driver', 'supplier'], {
+      errorMap: () => ({ message: 'Role must be customer, driver, or supplier' })
+    }),
+    deviceInfo: mobileDeviceInfoSchema
+  })
+});
+
 /**
  * Staff Login Validator
  * POST /api/v1/auth/login/staff

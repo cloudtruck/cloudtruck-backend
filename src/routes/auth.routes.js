@@ -3,11 +3,15 @@ import * as authController from '../controllers/auth.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
-import { authLimiter, refreshLimiter, otpLimiter, otpVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { authLimiter, refreshLimiter, otpLimiter, otpVerifyLimiter, pinLoginLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import {
   sendOTPSchema,
   verifyOTPSchema,
+  pinLoginSchema,
+  setPinSchema,
+  changePinSchema,
+  resetPinSchema,
   staffLoginSchema,
   registerStaffSchema,
   refreshTokenSchema,
@@ -25,6 +29,8 @@ const router = express.Router();
 router.post('/otp/send', otpLimiter, validate(sendOTPSchema), authController.sendOTP);
 router.post('/otp/resend', otpLimiter, validate(sendOTPSchema), authController.resendOTP);
 router.post('/otp/verify', otpVerifyLimiter, validate(verifyOTPSchema), authController.verifyOTP);
+router.post('/pin/login', pinLoginLimiter, validate(pinLoginSchema), authController.pinLogin);
+router.post('/pin/reset', otpVerifyLimiter, validate(resetPinSchema), authController.resetPin);
 router.post('/login/staff', authLimiter, validate(staffLoginSchema), authController.staffLogin);
 router.post('/refresh-token', refreshLimiter, validate(refreshTokenSchema), authController.refreshAccessToken);
 router.post('/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
@@ -34,6 +40,8 @@ router.post('/reset-password/consume', authLimiter, validate(consumePasswordRese
 router.post('/logout', verifyJWT, authController.logout);
 router.post('/logout-all', verifyJWT, authController.logoutAllDevices);
 router.post('/change-password', verifyJWT, validate(changePasswordSchema), authController.changePassword);
+router.post('/pin/set', verifyJWT, validate(setPinSchema), authController.setPin);
+router.post('/pin/change', verifyJWT, validate(changePinSchema), authController.changePin);
 router.get('/me', verifyJWT, authController.getCurrentUser);
 router.patch('/language', verifyJWT, validate(updateLanguageSchema), authController.updateLanguage);
 router.patch('/fcm-token', verifyJWT, validate(updateFcmTokenSchema), authController.updateFcmToken);

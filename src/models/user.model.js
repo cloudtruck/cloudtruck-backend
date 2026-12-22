@@ -15,6 +15,8 @@ const userSchema = new mongoose.Schema({
   },
   email: { type: String },
   password: { type: String, select: false }, // staff/internal only
+  pin: { type: String, select: false }, // 4-digit mobile login PIN, bcrypt-hashed
+  pinSetAt: Date,
   role: { type: String, enum: ['customer','driver','staff','internal','super-admin','supplier'], required: true, index: true },
   status: { type: String, enum: ['active','blocked','pending-verification','inactive'], default: 'pending-verification', index: true },
   firebaseUid: String,
@@ -111,6 +113,12 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
+// Compare login PIN
+userSchema.methods.comparePin = async function(candidatePin) {
+  if (!this.pin) return false;
+  return await bcrypt.compare(String(candidatePin), this.pin);
+};
+
 // Soft delete
 userSchema.methods.softDelete = function(userId) {
   this.isDeleted = true;
@@ -197,10 +205,27 @@ userSchema.pre('save', async function(next) {
   }
 });
 
+// Hash PIN before saving
+userSchema.pre('save', async function(next) {
+  if (!this.isModified('pin') || !this.pin) {
+    return next();
+  }
+
+  try {
+    const salt = await bcrypt.genSalt(10);
+    this.pin = await bcrypt.hash(String(this.pin), salt);
+    this.pinSetAt = new Date();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Don't return sensitive fields
 userSchema.methods.toJSON = function() {
   const user = this.toObject();
   delete user.password;
+  delete user.pin;
   delete user.__v;
   return user;
 };

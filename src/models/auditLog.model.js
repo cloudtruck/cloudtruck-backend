@@ -61,6 +61,7 @@ const auditLogSchema = new mongoose.Schema(
         'DELETE_CUSTOMER',
         'APPROVE_CUSTOMER',
         'VERIFY_CUSTOMER',
+        'VERIFY_CUSTOMER_PAN',
         'BLOCK_CUSTOMER',
 
         // Staff actions

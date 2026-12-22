@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PAN_REGEX } from '../utils/pan.js';
 
 /**
  * Create Customer Validator
@@ -89,7 +90,22 @@ export const updateCustomerSchema = z.object({
     }).optional(),
     contactPerson: z.string().min(2).optional(),
     designation: z.string().optional(),
-    alternatePhone: z.string().regex(/^\+?[1-9]\d{9,14}$/).optional()
+    alternatePhone: z.string().regex(/^\+?[1-9]\d{9,14}$/).optional(),
+    // '' removes the PAN
+    pan: z.string().trim().toUpperCase()
+      .refine((v) => v === '' || PAN_REGEX.test(v), 'Invalid PAN format')
+      .optional()
+  })
+});
+
+/**
+ * Verify My PAN Validator
+ * POST /api/v1/customers/my-pan/verify
+ */
+export const verifyMyPanSchema = z.object({
+  body: z.object({
+    pan: z.string().trim().toUpperCase().regex(PAN_REGEX, 'Invalid PAN format'),
+    consent: z.literal(true, { message: 'Consent is required to verify PAN' })
   })
 });
 

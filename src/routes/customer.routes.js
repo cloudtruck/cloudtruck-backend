@@ -5,12 +5,14 @@ import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import { requireDeleteApproval } from '../middlewares/requireDeleteApproval.js';
+import { panVerifyLimiter } from '../middlewares/rateLimiter.middleware.js';
 import {
   createCustomerSchema,
   getCustomersQuerySchema,
   customerIdParamSchema,
   updateCustomerSchema,
   updateMyGstSchema,
+  verifyMyPanSchema,
   updateCreditLimitSchema,
   assignAccountManagerSchema,
   getBookingHistoryQuerySchema,
@@ -34,6 +36,8 @@ router.get('/my-profile', verifyJWT, checkRole('customer'), customerController.g
 router.get('/my-dashboard', verifyJWT, checkRole('customer'), customerController.getMyDashboard);
 router.get('/my-bookings', verifyJWT, checkRole('customer'), validate(getBookingHistoryQuerySchema), customerController.getMyBookingHistory);
 router.patch('/my-gst', verifyJWT, checkRole('customer'), validate(updateMyGstSchema), customerController.updateMyGst);
+// Must stay above POST /:id/verify, which would otherwise match "my-pan" as an id
+router.post('/my-pan/verify', verifyJWT, checkRole('customer'), validate(verifyMyPanSchema), panVerifyLimiter, customerController.verifyMyPan);
 
 // Customer self-service address book
 router.get('/my-locations', verifyJWT, checkRole('customer'), customerController.getMyLocations);

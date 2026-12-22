@@ -5,10 +5,18 @@ import Route from '../models/route.model.js';
 import AuditLog from '../models/auditLog.model.js';
 import NotificationService from './notification.service.js';
 import GSTVerificationService from './gstVerification.service.js';
+import PanVerificationService from './panVerification.service.js';
 import ApiError from '../utils/ApiError.js';
 import { normalizePhone } from '../utils/phone.js';
 import { regexContains } from '../utils/escapeRegex.js';
+import { panFromGst } from '../utils/pan.js';
 import logger from '../utils/logger.js';
+
+// Audit snapshots must not carry the verified holder name.
+const withoutPanVerification = (obj) => {
+  const { panVerification, ...rest } = obj;
+  return rest;
+};
 
 /**
  * Customer Service
@@ -266,7 +274,20 @@ class CustomerService {
       throw new ApiError(404, 'Customer not found');
     }
 
-    const oldData = customer.toObject();
+    const oldData = withoutPanVerification(customer.toObject());
+
+    // A verified PAN survives this update only if the PAN is not being changed.
+    const verifiedPan = customer.panVerification?.pan || null;
+    const keptVerifiedPan = verifiedPan && (updateData.pan === undefined || updateData.pan === verifiedPan)
+      ? verifiedPan
+      : null;
+    const gstPan = updateData.gstNumber !== undefined ? panFromGst(updateData.gstNumber) : null;
+    if (keptVerifiedPan && gstPan && gstPan !== keptVerifiedPan) {
+      throw new ApiError(400, 'GSTIN has a different PAN from your verified PAN');
+    }
+
+    // Fail the save if a verification landed after we read the customer (no lost update).
+    customer.$where = { 'panVerification.pan': verifiedPan };
 
     // Update allowed fields
     const allowedFields = [
@@ -297,7 +318,14 @@ class CustomerService {
     });
 
     customer.updatedBy = userId;
-    await customer.save();
+    try {
+      await customer.save();
+    } catch (err) {
+      if (err?.name === 'DocumentNotFoundError') {
+        throw new ApiError(409, 'Your profile changed while saving. Please try again.');
+      }
+      throw err;
+    }
 
     // Audit log
     await AuditLog.create({
@@ -307,11 +335,84 @@ class CustomerService {
       entityId: customer._id,
       changes: {
         before: oldData,
-        after: customer.toObject()
+        after: withoutPanVerification(customer.toObject())
       }
     });
 
     return customer;
+  }
+
+  /**
+   * Verify the customer's own PAN through GrowAPI (paid per successful check).
+   * Locked once set: changes go through staff.
+   * @param {string} userId - Authenticated customer user ID
+   * @param {string} pan - Normalized PAN (uppercase, validated)
+   * @returns {Promise<Object>} Updated customer
+   */
+  static async verifyMyPan(userId, pan) {
+    const customer = await Customer.findOne({ user: userId, isDeleted: false }).populate('user', 'phone email');
+    if (!customer) {
+      throw new ApiError(404, 'Customer not found');
+    }
+
+    // All these checks run before the paid GrowAPI call.
+    if (customer.panVerification?.pan) {
+      throw new ApiError(409, 'PAN is already verified. Contact support to change it.');
+    }
+    const gstPan = customer.gst ? panFromGst(customer.gst) : null;
+    if (gstPan && gstPan !== pan) {
+      throw new ApiError(400, 'PAN does not match the PAN in your GSTIN');
+    }
+    const taken = await Customer.exists({ 'panVerification.pan': pan, isDeleted: false, _id: { $ne: customer._id } });
+    if (taken) {
+      throw new ApiError(409, 'This PAN is already verified on another account');
+    }
+
+    const { referenceId, holderName } = await PanVerificationService.verifyPan(pan, { customerId: customer._id });
+
+    // Conditional write: fails if the GSTIN changed or another verification landed during the paid call.
+    const now = new Date();
+    let updated;
+    try {
+      updated = await Customer.findOneAndUpdate(
+        {
+          _id: customer._id,
+          isDeleted: false,
+          'panVerification.pan': { $exists: false },
+          gst: customer.gst ?? null
+        },
+        {
+          $set: {
+            pan,
+            panVerification: { pan, holderName, referenceId, consentAt: now, verifiedAt: now },
+            updatedBy: userId
+          }
+        },
+        { new: true }
+      ).populate('user', 'phone email');
+    } catch (err) {
+      if (err?.code === 11000) {
+        throw new ApiError(409, 'This PAN is already verified on another account');
+      }
+      throw err;
+    }
+    if (!updated) {
+      throw new ApiError(409, 'Your profile changed while verifying. Please try again.');
+    }
+
+    // The audit entry records only the fact of verification, never the PAN or name.
+    await AuditLog.create({
+      user: userId,
+      action: 'VERIFY_CUSTOMER_PAN',
+      entityType: 'customer',
+      entityId: customer._id,
+      changes: {
+        before: { panVerified: false },
+        after: { panVerified: true }
+      }
+    });
+
+    return updated;
   }
 
   /**
@@ -762,7 +863,7 @@ class CustomerService {
       entityType: 'customer',
       entityId: customer._id,
       changes: {
-        before: customer.toObject(),
+        before: withoutPanVerification(customer.toObject()),
         after: { isDeleted: true }
       }
     });

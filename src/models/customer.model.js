@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { paginationPlugin } from '../utils/plugins/pagination.plugin.js';
 import { regexContains } from '../utils/escapeRegex.js';
+import { panFromGst } from '../utils/pan.js';
 
 const addressSchema = new mongoose.Schema({
   street: String,
@@ -11,6 +12,15 @@ const addressSchema = new mongoose.Schema({
     type: { type: String, enum: ['Point'], default: 'Point' },
     coordinates: { type: [Number], index: '2dsphere' } // [lng, lat]
   }
+}, { _id: false });
+
+// Verified PAN from GrowAPI. Holder name is kept for display only (masked in API responses).
+const panVerificationSchema = new mongoose.Schema({
+  pan: { type: String, required: true },
+  holderName: String,
+  referenceId: String,
+  consentAt: Date,
+  verifiedAt: Date
 }, { _id: false });
 
 const customerSchema = new mongoose.Schema({
@@ -84,6 +94,7 @@ const customerSchema = new mongoose.Schema({
 
   // Extended profile fields
   pan: { type: String },
+  panVerification: panVerificationSchema, // set only by PanVerificationService flow; locked once set
   transporter: { type: String },
   customerType: { type: String }, // Shipper/Consignee/Both
   podType: { type: String, enum: ['Hard', 'Soft'] },
@@ -127,7 +138,14 @@ const customerSchema = new mongoose.Schema({
   metadata: { type: Object }
 }, { 
   timestamps: true,
-  toJSON: { virtuals: true },
+  toJSON: {
+    virtuals: true,
+    // Raw JSON must not expose the unmasked holder name (mapCustomer covers the API shape).
+    transform: (_doc, ret) => {
+      delete ret.panVerification;
+      return ret;
+    }
+  },
   toObject: { virtuals: true }
 });
 
@@ -136,6 +154,11 @@ customerSchema.index({ companyName: 1 });
 customerSchema.index({ gst: 1 }, { partialFilterExpression: { gst: { $type: 'string' } } });
 customerSchema.index({ isDeleted: 1, createdAt: -1 });
 customerSchema.index({ 'businessMetrics.totalSpent': -1 });
+// One live customer per verified PAN. Separate from `pan`, which is GST-derived and may repeat.
+customerSchema.index(
+  { 'panVerification.pan': 1 },
+  { unique: true, partialFilterExpression: { 'panVerification.pan': { $type: 'string' }, isDeleted: false } }
+);
 
 /* Virtual Fields */
 
@@ -225,11 +248,16 @@ customerSchema.methods.updateRating = function(newRating) {
 
 // Pre-save hook to extract PAN from GST if not explicitly provided
 customerSchema.pre('save', function (next) {
-  if (this.gst && (!this.pan || (this.isModified('gst') && !this.isModified('pan')))) {
-    const cleanGst = this.gst.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    if (cleanGst.length === 15) {
-      this.pan = cleanGst.substring(2, 12);
-    }
+  const verifiedPan = this.panVerification?.pan;
+  // Staff edited the PAN on an existing record: keep their value instead of re-deriving it from GST.
+  // '' means staff removed it, so only a missing PAN (or a new GSTIN) is derived.
+  const panEdited = !this.isNew && this.isModified('pan');
+  if (this.gst && !verifiedPan && !panEdited && (this.pan == null || (this.isNew && !this.pan) || (this.isModified('gst') && !this.isModified('pan')))) {
+    this.pan = panFromGst(this.gst) || this.pan;
+  }
+  // A verified PAN no longer matches the stored one: the verification no longer applies.
+  if (verifiedPan && this.pan !== verifiedPan) {
+    this.panVerification = undefined;
   }
   next();
 });

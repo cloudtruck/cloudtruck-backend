@@ -2,6 +2,7 @@ import CustomerService from '../services/customer.service.js';
 import { mapBooking } from './booking.controller.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
+import { maskHolderName } from '../utils/pan.js';
 
 // Helper: normalize customer document to frontend shape
 const mapCustomer = (cust) => {
@@ -34,6 +35,8 @@ const mapCustomer = (cust) => {
     updatedAt: c.updatedAt,
     // Extended profile fields
     pan: c.pan,
+    panVerified: Boolean(c.panVerification?.pan),
+    panHolderName: maskHolderName(c.panVerification?.holderName),
     transporter: c.transporter,
     customerType: c.customerType,
     podType: c.podType,
@@ -385,6 +388,18 @@ export const updateMyGst = asyncHandler(async (req, res) => {
 
   return res.status(200).json(
     new ApiResponse(200, mapCustomer(customer), 'GST number updated successfully')
+  );
+});
+
+/**
+ * Verify My PAN (Customer)
+ * POST /api/v1/customers/my-pan/verify
+ */
+export const verifyMyPan = asyncHandler(async (req, res) => {
+  const customer = await CustomerService.verifyMyPan(req.user._id, req.body.pan);
+
+  return res.status(200).json(
+    new ApiResponse(200, mapCustomer(customer), 'PAN verified successfully')
   );
 });
 

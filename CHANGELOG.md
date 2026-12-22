@@ -2,6 +2,17 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-22 — Customer PAN verification (GrowAPI)
+
+#### Added
+- `POST /customers/my-pan/verify` (customer role, `{ pan, consent: true }`, 5 attempts per 24h): verifies through GrowAPI `POST /v1/pan` and locks the PAN. One account per verified PAN. A PAN that differs from the one inside the GSTIN is rejected, both ways.
+- `Customer.panVerification` with a unique partial index; customer responses carry `panVerified` and a masked `panHolderName`. Audit action `VERIFY_CUSTOMER_PAN`.
+- Env: `GROWAPI_API_KEY`, `GROWAPI_API_URL`. A `gro_test_` key is refused when `NODE_ENV=production`.
+- `src/config/growapi.config.js`, `src/services/panVerification.service.js`, `src/utils/pan.js`, `test/customer.panVerification.spec.js`.
+
+#### Changed
+- `PATCH /customers/:id` accepts `pan` (`''` removes it). Changing a verified PAN clears the verification.
+
 ### 2026-12-19 — Truck catalog script
 
 #### Added

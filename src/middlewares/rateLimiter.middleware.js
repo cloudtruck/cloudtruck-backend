@@ -266,6 +266,20 @@ export const quoteAcceptLimiter = rateLimit({
 });
 
 /**
+ * PAN Verify Rate Limiter
+ * Each attempt can cost a paid GrowAPI check.
+ * Limits: 5 attempts per 24 hours per user
+ */
+export const panVerifyLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  max: 5,
+  message: 'Too many PAN verification attempts, please try again tomorrow',
+  keyGenerator,
+  handler,
+  store: createRedisStore('rl:pan-verify:')
+});
+
+/**
  * API Rate Limiter
  * For general API endpoints
  * Moderate limits for normal operations

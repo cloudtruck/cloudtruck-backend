@@ -64,6 +64,71 @@ export const verifyOTP = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Login with phone + 4-digit PIN
+ * POST /api/v1/auth/pin/login
+ */
+export const pinLogin = asyncHandler(async (req, res) => {
+  const { phone, pin, role, deviceInfo } = req.body;
+
+  const result = await AuthService.pinLogin(phone, role, pin, deviceInfo);
+
+  setAuthCookies(res, result, result.user?.role);
+
+  return res.status(200).json(
+    new ApiResponse(200, result, 'Login successful')
+  );
+});
+
+/**
+ * Set first PIN (after OTP login)
+ * POST /api/v1/auth/pin/set
+ */
+export const setPin = asyncHandler(async (req, res) => {
+  const { pin } = req.body;
+
+  await AuthService.setPin(req.user._id, pin);
+
+  return res.status(200).json(
+    new ApiResponse(200, { hasPin: true }, 'PIN set successfully')
+  );
+});
+
+/**
+ * Change PIN (from Settings)
+ * POST /api/v1/auth/pin/change
+ */
+export const changePin = asyncHandler(async (req, res) => {
+  const { currentPin, newPin } = req.body;
+
+  await AuthService.changePin(req.user._id, currentPin, newPin);
+
+  return res.status(200).json(
+    new ApiResponse(200, { hasPin: true }, 'PIN changed successfully')
+  );
+});
+
+/**
+ * Forgot PIN: verify OTP and set a new PIN
+ * POST /api/v1/auth/pin/reset
+ */
+export const resetPin = asyncHandler(async (req, res) => {
+  const { phone, otp, newPin, role, deviceInfo } = req.body;
+
+  const verification = await otpService.verifyOTP(phone, otp);
+  if (!verification.success) {
+    throw new ApiError(400, verification.message || 'Invalid OTP');
+  }
+
+  const result = await AuthService.resetPinAfterOtp(phone, role, newPin, deviceInfo);
+
+  setAuthCookies(res, result, result.user?.role);
+
+  return res.status(200).json(
+    new ApiResponse(200, result, 'PIN reset successfully')
+  );
+});
+
+/**
  * Staff Login with Email/Password
  * POST /api/v1/auth/login/staff
  */
@@ -246,8 +311,10 @@ export const unblockUser = asyncHandler(async (req, res) => {
  * GET /api/v1/auth/me
  */
 export const getCurrentUser = asyncHandler(async (req, res) => {
+  const user = await AuthService.getUserProfile(req.user._id);
+
   return res.status(200).json(
-    new ApiResponse(200, req.user, 'User fetched successfully')
+    new ApiResponse(200, user, 'User fetched successfully')
   );
 });
 

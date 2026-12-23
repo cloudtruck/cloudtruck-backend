@@ -2,17 +2,35 @@ import axios from 'axios';
 import ApiError from '../utils/ApiError.js';
 
 // Sandbox: https://integration.freighttiger.com  (uses ?token= query param)
-// Production: https://api.freighttiger.com        (uses Bearer header)
-const FT_BASE_URL = process.env.FREIGHTTIGER_BASE_URL || 'https://integration.freighttiger.com';
-const FT_TOKEN    = process.env.FREIGHTTIGER_API_TOKEN || '';
+// Production: https://www.freighttiger.com        (same /saas paths)
+// Read at call time so the environment is picked up however it was loaded
+const ftBaseUrl = () => process.env.FREIGHTTIGER_BASE_URL || 'https://integration.freighttiger.com';
+const ftToken = () => process.env.FREIGHTTIGER_API_TOKEN || '';
 
 function ftHeaders() {
-  return { 'Content-Type': 'application/json', Authorization: `Bearer ${FT_TOKEN}` };
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${ftToken()}` };
 }
 
 // Append token as query param for sandbox compatibility
 function withToken(path) {
-  return `${FT_BASE_URL}${path}?token=${FT_TOKEN}`;
+  return `${ftBaseUrl()}${path}?token=${ftToken()}`;
+}
+
+// FT error messages may be a string, an array, or objects
+function ftMessage(message) {
+  return [message].flat()
+    .map((m) => (typeof m === 'string' ? m : JSON.stringify(m)))
+    .join('; ');
+}
+
+function toStop({ location, address, city }, uniqueId) {
+  return {
+    lat: location.coordinates[1],
+    lng: location.coordinates[0],
+    address: address || city,
+    area: city || address,
+    uniqueId
+  };
 }
 
 /**
@@ -21,44 +39,32 @@ function withToken(path) {
  * @returns {Promise<{ tripId: number, feedUniqueId: string, shareUrl: string }>}
  */
 export async function addTrip(booking) {
-  if (!FT_TOKEN) {
+  if (!ftToken()) {
     throw new ApiError(500, 'FreightTiger API token not configured');
   }
 
+  const feedUniqueId = booking._id.toString();
+  // FT accepts 10 digit numbers only; stored phones may carry +91, spaces or dashes
+  const phone = String(booking.driver?.user?.phone ?? '').replace(/\D/g, '').slice(-10);
+  const lrNumber = booking.lrDetails?.lrNumber;
+
   const payload = {
-    vehicleNumber: booking.vehicle?.registrationNumber || booking.vehicle?.vehicleNumber,
+    vehicleNumber: booking.vehicle?.vehicleNumber?.replace(/[^a-z0-9]/gi, '').toUpperCase(),
     locationSource: 'sim',
     driverName: booking.driver?.name,
-    driverNumbers: booking.driver?.phone ? [booking.driver.phone] : [],
-    lrnumber: booking.lrDetails?.lrNumber || '',
-    feedUniqueId: booking._id.toString(),
-    loading: {
-      lat: booking.pickup.location.coordinates[1],
-      lng: booking.pickup.location.coordinates[0],
-      address: booking.pickup.address,
-      area: booking.pickup.city,
-      uniqueId: `LOAD-${booking._id.toString()}`
-    },
-    unloading: {
-      lat: booking.drop.location.coordinates[1],
-      lng: booking.drop.location.coordinates[0],
-      address: booking.drop.address,
-      area: booking.drop.city,
-      uniqueId: `UNLOAD-${booking._id.toString()}`
-    },
-    customValues: {
-      ewayBillNo: booking.lrDetails?.ewayBillNumber || ''
-    },
-    primary_attributes: {
-      gate_in: booking.loadDate ? new Date(booking.loadDate).toISOString() : undefined
-    }
+    driverNumbers: phone ? [phone] : [],
+    ...(lrNumber && { lrnumber: lrNumber }),
+    feedUniqueId,
+    loading: toStop(booking.pickup, `LOAD-${feedUniqueId}`),
+    unloading: toStop(booking.drop, `UNLOAD-${feedUniqueId}`),
+    ...(booking.ewayBillNo && { customValues: { ewayBillNo: booking.ewayBillNo } })
   };
 
   try {
     const { data } = await axios.post(withToken('/saas/trip/add'), payload, { headers: ftHeaders(), timeout: 10000 });
 
     if (!data.status) {
-      throw new ApiError(422, `FreightTiger AddTrip failed: ${JSON.stringify(data.message)}`);
+      throw new ApiError(422, `FreightTiger AddTrip failed: ${ftMessage(data.message)}`);
     }
 
     return {
@@ -68,8 +74,15 @@ export async function addTrip(booking) {
     };
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    const message = err.response?.data?.message || err.message;
-    throw new ApiError(502, `FreightTiger API error: ${message}`);
+    // A retry of an already registered booking comes back as 422 "Duplicate Trip" with the existing trip
+    const body = err.response?.data;
+    const existing = err.response?.status === 422 && Array.isArray(body?.data)
+      ? body.data.find((trip) => trip.feed_unique_id === feedUniqueId)
+      : undefined;
+    if (existing) {
+      return { tripId: existing.trip_id ?? existing.id, feedUniqueId, shareUrl: existing.shareUrl };
+    }
+    throw new ApiError(502, `FreightTiger API error: ${ftMessage(body?.message || err.message)}`);
   }
 }
 
@@ -83,7 +96,7 @@ export async function addTrip(booking) {
  * @returns {Promise<Array>}
  */
 export async function getTrips({ feedUniqueIds = [], vehicleNumbers = [], tripIds = [], status = 'OPEN' } = {}) {
-  if (!FT_TOKEN) {
+  if (!ftToken()) {
     throw new ApiError(500, 'FreightTiger API token not configured');
   }
 

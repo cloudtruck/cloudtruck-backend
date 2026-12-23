@@ -2,6 +2,17 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-23 — Freight Tiger Add Trip client (branch feat/freighttiger-add-trip)
+
+#### Changed
+- `src/services/freighttiger.service.js`: Add Trip sends the 10-digit driver phone and a cleaned vehicle number, omits empty fields and `gate_in`, falls back to city for the address, and treats a duplicate-trip reply for the same booking as success.
+- `test/freighttiger.addTrip.spec.js`, `test/freighttiger.dispatch.spec.js`: payload normalisation, duplicate-trip handling and the real `driver-en-route` path.
+- `package.json`: `npm test` blanks `FREIGHTTIGER_API_TOKEN` so tests can never reach Freight Tiger.
+- Local only: Freight Tiger keys noted in `.env.example`, which git ignores (`.env.*`).
+
+#### Fixed
+- `src/services/booking.service.js`: the driver's phone is read from the linked User; it was never sent to Freight Tiger before.
+
 ### 2026-12-23 — PDFs print only a saved PAN, never one derived from GSTIN
 
 #### Changed

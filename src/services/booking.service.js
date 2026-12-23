@@ -1009,8 +1009,8 @@ class BookingService {
     if (newStatus === 'driver-en-route' && !booking.ftIntegration?.tripId) {
       try {
         const populatedBooking = await Booking.findById(booking._id)
-          .populate('driver', 'name phone')
-          .populate('vehicle', 'registrationNumber vehicleNumber')
+          .populate({ path: 'driver', select: 'name user', populate: { path: 'user', select: 'phone' } })
+          .populate('vehicle', 'vehicleNumber')
           .lean();
         const ftResult = await ftAddTrip(populatedBooking);
         booking.ftIntegration = {

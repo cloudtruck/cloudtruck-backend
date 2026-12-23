@@ -11,6 +11,7 @@ import {
   customerIdParamSchema,
   updateCustomerSchema,
   updateMyGstSchema,
+  updateMyPanSchema,
   updateCreditLimitSchema,
   assignAccountManagerSchema,
   getBookingHistoryQuerySchema,
@@ -34,6 +35,7 @@ router.get('/my-profile', verifyJWT, checkRole('customer'), customerController.g
 router.get('/my-dashboard', verifyJWT, checkRole('customer'), customerController.getMyDashboard);
 router.get('/my-bookings', verifyJWT, checkRole('customer'), validate(getBookingHistoryQuerySchema), customerController.getMyBookingHistory);
 router.patch('/my-gst', verifyJWT, checkRole('customer'), validate(updateMyGstSchema), customerController.updateMyGst);
+router.patch('/my-pan', verifyJWT, checkRole('customer'), validate(updateMyPanSchema), customerController.updateMyPan);
 
 // Customer self-service address book
 router.get('/my-locations', verifyJWT, checkRole('customer'), customerController.getMyLocations);

@@ -58,10 +58,10 @@ describe('Unique PAN (supplier) and vehicle number indexes', function () {
     expect((await rejection(SupplierService.updateSupplier(b._id, { panNumber: 'ABCDE1234F' }, actor._id))).statusCode).to.equal(409);
   });
 
-  it('supplier: a PAN derived from a second GSTIN of the same entity is rejected with 409', async function () {
-    await SupplierService.createSupplier(company({ gstin: '27AAPFU0939F1ZV' }), actor._id);
-    // same PAN, other state: caught by the unique index (PAN is derived in the model hook)
-    expect((await rejection(SupplierService.createSupplier(company({ gstin: '24AAPFU0939F1ZV' }), actor._id))).statusCode).to.equal(409);
+  it('supplier: a GSTIN does not set the PAN by itself', async function () {
+    const a = await SupplierService.createSupplier(company({ gstin: '27AAPFU0939F1ZV' }), actor._id);
+    const b = await SupplierService.createSupplier(company({ gstin: '24AAPFU0939F1ZV' }), actor._id);
+    expect([a.panNumber, b.panNumber]).to.deep.equal([null, null]);
   });
 
   it('supplier: a blank PAN is stored as null (not indexed), and a deleted supplier\'s PAN is reusable', async function () {

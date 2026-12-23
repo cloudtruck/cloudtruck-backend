@@ -389,6 +389,18 @@ export const updateMyGst = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Update My PAN (Customer)
+ * PATCH /api/v1/customers/my-pan
+ */
+export const updateMyPan = asyncHandler(async (req, res) => {
+  const customer = await CustomerService.updateCustomer(req.user._id, { pan: req.body.pan }, req.user._id);
+
+  return res.status(200).json(
+    new ApiResponse(200, mapCustomer(customer), 'PAN updated successfully')
+  );
+});
+
+/**
  * Add Location
  * POST /api/v1/customers/:id/locations
  */

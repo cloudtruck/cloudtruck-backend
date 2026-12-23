@@ -2,6 +2,17 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-22 — Plain customer PAN field (no verification)
+
+#### Added
+- `PATCH /customers/my-pan` (customer role): save or remove (`''`) your PAN. `test/customer.panField.spec.js`.
+
+#### Fixed
+- `PATCH /customers/:id` dropped `pan`, so the admin PAN field said saved and changed nothing.
+
+#### Changed
+- Saving a GSTIN no longer fills the PAN (customers, suppliers, organization and its addresses). The apps offer an "Autofill PAN from GSTIN" button instead.
+
 ### 2026-12-19 — Truck catalog script
 
 #### Added

@@ -2,6 +2,12 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-23 — PDFs print only a saved PAN, never one derived from GSTIN
+
+#### Changed
+- `src/services/pdf.service.js`: removed both `extractPan` helpers (GSTIN chars 3-12). Bill-to (consignor, consignee, customer) and the consignor/consignee copies of the loading memo print the saved PAN only; with none saved they render the same empty value as before (`''` on the invoice bill-to, `N/A` on the loading memo).
+- `test/pdf.pan.spec.js`: GSTIN without a saved PAN prints no derived PAN; a saved PAN is printed.
+
 ### 2026-12-22 — Plain customer PAN field (no verification)
 
 #### Added

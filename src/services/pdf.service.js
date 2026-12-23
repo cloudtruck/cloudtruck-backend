@@ -143,13 +143,6 @@ function resolveTax(orgSettings, customerState) {
     : { type: 'CGST+SGST', cgst: cgstRate, sgst: sgstRate };
 }
 
-// Extract PAN from GSTIN (digits 3 to 12)
-function extractPan(gst) {
-  if (!gst || gst === 'N/A') return 'N/A';
-  const clean = gst.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  return clean.length === 15 ? clean.substring(2, 12) : 'N/A';
-}
-
 // Resolve bill-to entity based on booking.invoiceParty ('consignor' | 'consignee' | 'customer')
 function resolveInvoiceBillTo(booking) {
   const invoiceParty = booking?.invoiceParty || 'consignor';
@@ -159,7 +152,6 @@ function resolveInvoiceBillTo(booking) {
     const dropContact = booking?.drop?.contactPerson || {};
     const dropAddr = booking?.drop || {};
     const gst = dropContact.gstNumber || '';
-    const pan = extractPan(gst);
     const addressLines = [
       dropAddr.address,
       [dropAddr.city, dropAddr.state].filter(Boolean).join(', ') + (dropAddr.pincode ? ` - ${dropAddr.pincode}` : ''),
@@ -171,7 +163,7 @@ function resolveInvoiceBillTo(booking) {
       name,
       addressLines: addressLines.length ? addressLines : ['N/A'],
       gst: gst && gst !== 'N/A' ? gst : '',
-      pan: pan && pan !== 'N/A' ? pan : '',
+      pan: '',
       state,
       partyType: 'Consignee'
     };
@@ -180,7 +172,7 @@ function resolveInvoiceBillTo(booking) {
   if (invoiceParty === 'customer') {
     const addr = customer.billingAddress || customer.address || {};
     const gst = customer.gst || '';
-    const pan = customer.pan || extractPan(gst);
+    const pan = customer.pan || '';
     const addressLines = [
       addr.street || addr.address,
       addr.city && addr.state
@@ -208,7 +200,7 @@ function resolveInvoiceBillTo(booking) {
     : (customer.billingAddress || customer.address || {});
   const name = pickupContact.name || customer.companyName || 'Consignor';
   const gst = pickupContact.gstNumber || customer.gst || '';
-  const pan = customer.pan || extractPan(gst);
+  const pan = customer.pan || '';
   const addressLines = [
     cAddr.address || cAddr.street,
     [cAddr.city, cAddr.state].filter(Boolean).join(', ') + (cAddr.pincode ? ` - ${cAddr.pincode}` : ''),
@@ -1316,14 +1308,8 @@ function drawSingleCopy(doc, yStart, booking, orgSettings, copyType) {
     : (consignor.billingAddress || consignor.address || {});
   const consignorName = pickupContact.name || consignor.companyName || 'N/A';
   const consignorGst = pickupContact.gstNumber || consignor.gst || 'N/A';
-  
-  const extractPan = (gst) => {
-    if (!gst || gst === 'N/A') return 'N/A';
-    const clean = gst.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    return clean.length === 15 ? clean.substring(2, 12) : 'N/A';
-  };
-  
-  const consignorPan = consignor.pan || extractPan(consignorGst);
+
+  const consignorPan = consignor.pan || 'N/A';
   const consignorAddress = [
     cAddr.address || cAddr.street,
     [cAddr.city, cAddr.state].filter(Boolean).join(', ') + (cAddr.pincode ? ` - ${cAddr.pincode}` : '')
@@ -1333,7 +1319,7 @@ function drawSingleCopy(doc, yStart, booking, orgSettings, copyType) {
   const dropContact = booking.drop?.contactPerson || {};
   const consigneeName = dropContact.name || 'N/A';
   const consigneeGst = dropContact.gstNumber || 'N/A';
-  const consigneePan = extractPan(consigneeGst);
+  const consigneePan = 'N/A';
   const dropAddr = booking.drop || {};
   const consigneeAddress = [
     dropAddr.address,

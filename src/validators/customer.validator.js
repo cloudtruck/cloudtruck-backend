@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+// '' removes the PAN
+const panField = z.string().trim().toUpperCase()
+  .refine((v) => v === '' || /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v), 'Invalid PAN format');
+
 /**
  * Create Customer Validator
  * POST /api/v1/customers
@@ -89,7 +93,18 @@ export const updateCustomerSchema = z.object({
     }).optional(),
     contactPerson: z.string().min(2).optional(),
     designation: z.string().optional(),
-    alternatePhone: z.string().regex(/^\+?[1-9]\d{9,14}$/).optional()
+    alternatePhone: z.string().regex(/^\+?[1-9]\d{9,14}$/).optional(),
+    pan: panField.optional()
+  })
+});
+
+/**
+ * Update My PAN Validator
+ * PATCH /api/v1/customers/my-pan
+ */
+export const updateMyPanSchema = z.object({
+  body: z.object({
+    pan: panField
   })
 });
 

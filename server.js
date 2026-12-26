@@ -13,6 +13,7 @@ import chatSocketHandler from './src/sockets/chat.socket.js';
 import NotificationService from './src/services/notification.service.js';
 import ChatService from './src/services/chat.service.js';
 import EwayBillExpiryJob from './src/jobs/ewayBillExpiry.job.js';
+import FreightTigerSyncJob from './src/jobs/freighttigerSync.job.js';
 
 // Load environment variables from backend/.env
 dotenv.config();
@@ -126,6 +127,11 @@ const startServer = async () => {
     } catch (cronError) {
       logger.error('Failed to initialize E-way Bill expiry job:', cronError);
       // Don't crash the server if cron job fails to initialize
+    }
+    try {
+      FreightTigerSyncJob.start(trackingNamespace);
+    } catch (cronError) {
+      logger.error('Failed to initialize FreightTiger sync job:', cronError);
     }
     
     // Start HTTP server

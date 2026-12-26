@@ -109,7 +109,8 @@ export async function getTrips({ feedUniqueIds = [], vehicleNumbers = [], tripId
         trip_id: tripIds.length ? tripIds.join(',') : undefined,
         status,
         size: 100
-      }
+      },
+      timeout: 10000
     });
 
     if (!data.success) {
@@ -119,7 +120,53 @@ export async function getTrips({ feedUniqueIds = [], vehicleNumbers = [], tripId
     return data.data.trips;
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    const message = err.response?.data?.message || err.message;
+    const message = ftMessage(err.response?.data?.message || err.message);
+    // FT answers 422 when no trip matches, and also for other rejections
+    if (err.response?.status === 422 && /not found/i.test(message)) return [];
     throw new ApiError(502, `FreightTiger API error: ${message}`);
   }
+}
+
+async function postTripAction(path, body) {
+  if (!ftToken()) {
+    throw new ApiError(500, 'FreightTiger API token not configured');
+  }
+
+  try {
+    const { data } = await axios.post(withToken(path), body, { headers: ftHeaders(), timeout: 10000 });
+
+    // The success shape is undocumented, so only an explicit failure flag counts
+    // A 200 that is not a JSON object (login page, empty body) is not an acceptance
+    const isObject = data !== null && typeof data === 'object' && !Array.isArray(data);
+    if (!isObject || data.status === false || data.success === false) {
+      throw new ApiError(422, `FreightTiger request failed: ${ftMessage(data?.message || 'unexpected response')}`);
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(502, `FreightTiger API error: ${ftMessage(err.response?.data?.message || err.message)}`);
+  }
+}
+
+/**
+ * Close a delivered trip, which stops FT tracking the vehicle for it.
+ * @param {string} feedUniqueId
+ * @param {Date} closedOn - Actual delivery time
+ */
+export async function closeTrip(feedUniqueId, closedOn) {
+  await postTripAction('/saas/trip/close', {
+    feed_unique_id: feedUniqueId,
+    // shortcut: FT's zone for this field is undocumented and assumed UTC, confirm with FT
+    close_date_time: new Date(closedOn).toISOString().replace('T', ' ').slice(0, 19),
+    comment: 'Delivered'
+  });
+}
+
+/**
+ * Cancel the FT trip of a cancelled booking.
+ * @param {string} feedUniqueId
+ */
+export async function cancelTrip(feedUniqueId) {
+  await postTripAction(`/saas/trip/feedUniqueId/${encodeURIComponent(feedUniqueId)}/cancel`, {
+    comment: 'Booking cancelled'
+  });
 }

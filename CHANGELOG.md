@@ -2,6 +2,20 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-26 — Freight Tiger polling: location, ETA, close and cancel trip (branch feat/freighttiger-tracking)
+
+#### Added
+- `src/jobs/freighttigerSync.job.js`: every 5 minutes, closes the FT trip of delivered bookings, cancels it for cancelled ones, and polls location and ETA for the rest (polling runs first); emits `location:updated`. An FT position is not applied if the driver app reported for that booking in the last 10 minutes. Does nothing without `FREIGHTTIGER_API_TOKEN`; with it set, real FT trips are closed and cancelled automatically.
+- `src/services/freighttiger.service.js`: `closeTrip` and `cancelTrip`.
+- `src/models/booking.model.js`: `ftIntegration.closedAt`, `.eta`, `.lastPosition`.
+- `server.js`: starts the job. `test/freighttiger.sync.spec.js`.
+
+#### Changed
+- `getTrips`: 10s timeout; FT's 422 "not found" returns an empty list, other 422s are errors.
+
+#### Notes
+- Untested against FT; close and cancel request shapes are from FT's Postman collection, and the close time is assumed to be UTC.
+
 ### 2026-12-23 — Freight Tiger Add Trip client (branch feat/freighttiger-add-trip)
 
 #### Changed

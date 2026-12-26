@@ -4,12 +4,13 @@ import CityDistance from '../models/cityDistance.model.js';
 import LocationService from './location.service.js';
 import ApiError from '../utils/ApiError.js';
 import cityIndex from '../utils/cityIndex.js';
+import truckImageUrl from '../utils/truckImageUrl.js';
 
 const round1 = (value) => Math.round(value * 10) / 10;
 
 // Display fields for a truck type. Missing values are null so the keys always exist.
 const specsOf = (type) => ({
-  imageUrl: type.imageUrl ?? null,
+  imageUrl: truckImageUrl(type.imageUrl ?? null),
   capacityKg: type.metadata?.capacityKg ?? null,
   lengthFt: type.metadata?.lengthFt ?? null,
   bodyType: type.metadata?.bodyType ?? null,

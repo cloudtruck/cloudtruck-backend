@@ -17,6 +17,7 @@ import { assertBookingReadable } from '../utils/bookingAccess.js';
 import { escapeRegex } from '../utils/escapeRegex.js';
 import mongoose from 'mongoose';
 import { randomUUID } from 'crypto';
+import truckImageUrl from '../utils/truckImageUrl.js';
 
 /**
  * Create Booking
@@ -45,7 +46,7 @@ export const getTruckTypes = asyncHandler(async (req, res) => {
     key: t.key,
     displayName: t.displayName,
     displayOrder: t.displayOrder,
-    imageUrl: t.imageUrl,
+    imageUrl: truckImageUrl(t.imageUrl),
     description: t.description
   }));
 

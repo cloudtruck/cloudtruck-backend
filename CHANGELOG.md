@@ -2,6 +2,11 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-26 — Same framing for truck images in the customer app
+
+#### Fixed
+- Truck images came back with inconsistent framing. `src/utils/truckImageUrl.js` adds a Cloudinary trim/fit/pad delivery transform (800x600, white) to `imageUrl` in `GET /rate-estimates`, `GET /rate-estimates/truck-types` and `GET /bookings/truck-types`. Non-Cloudinary URLs, stored data and admin responses are unchanged. `test/truckImageUrl.spec.js`, `test/rateEstimate.spec.js`.
+
 ### 2026-12-23 — PDFs print only a saved PAN, never one derived from GSTIN
 
 #### Changed

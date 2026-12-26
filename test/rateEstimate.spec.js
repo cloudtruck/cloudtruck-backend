@@ -269,6 +269,19 @@ describe('Rate estimates API (public)', function () {
     expect(res.body.data[0].minimumFare).to.equal(11000);
   });
 
+  it('serves Cloudinary truck images with the framing transform', async function () {
+    await MasterData.updateOne(
+      { key: '32ft-mxl' },
+      { imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/32ft.png' }
+    );
+
+    const res = await request(app).get('/api/v1/rate-estimates/truck-types');
+
+    expect(res.body.data.find((row) => row.key === '32ft-mxl').imageUrl).to.equal(
+      'https://res.cloudinary.com/demo/image/upload/e_trim:10/c_fit,w_720,h_480/c_lpad,w_800,h_600,b_white/v1/32ft.png'
+    );
+  });
+
   it('lists active truck types without a rate as unpriced, skipping inactive and deleted ones', async function () {
     stubCities();
     sinon.stub(LocationService, 'roadDistance').resolves({ distanceKm: 100, durationMinutes: 120, source: 'google-directions' });

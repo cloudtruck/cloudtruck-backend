@@ -1,4 +1,7 @@
 import { expect } from 'chai';
+import sinon from 'sinon';
+import MasterData from '../src/models/masterData.model.js';
+import { getTruckTypes } from '../src/controllers/booking.controller.js';
 import { createBookingSchema } from '../src/validators/booking.validator.js';
 
 const validBody = () => ({
@@ -71,5 +74,23 @@ describe('createBookingSchema truckType validation', function () {
       (issue) => issue.path.join('.') === 'body.truckType',
     );
     expect(truckTypeIssue).to.exist;
+  });
+});
+
+describe('GET /bookings/truck-types', function () {
+  afterEach(() => sinon.restore());
+
+  it('serves Cloudinary truck images with the framing transform', async function () {
+    sinon.stub(MasterData, 'findByCategory').resolves([
+      { key: 'tata-ace', imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/ace.png' },
+    ]);
+    const body = await new Promise((resolve, reject) => {
+      const res = { status: () => res, json: resolve };
+      getTruckTypes({}, res, reject);
+    });
+
+    expect(body.data[0].imageUrl).to.equal(
+      'https://res.cloudinary.com/demo/image/upload/e_trim:10/c_fit,w_720,h_480/c_pad,w_800,h_600,b_white/v1/ace.png',
+    );
   });
 });

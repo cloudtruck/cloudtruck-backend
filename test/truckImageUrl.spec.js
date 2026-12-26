@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import truckImageUrl from '../src/utils/truckImageUrl.js';
 
-const TRANSFORM = 'e_trim:10/c_fit,w_720,h_480/c_pad,w_800,h_600,b_white';
+const TRANSFORM = 'e_trim:10/c_fit,w_720,h_480/c_lpad,w_800,h_600,b_white';
 
 describe('truckImageUrl', function () {
   it('inserts the framing transform into a Cloudinary upload URL', function () {

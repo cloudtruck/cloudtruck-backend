@@ -90,7 +90,7 @@ describe('GET /bookings/truck-types', function () {
     });
 
     expect(body.data[0].imageUrl).to.equal(
-      'https://res.cloudinary.com/demo/image/upload/e_trim:10/c_fit,w_720,h_480/c_pad,w_800,h_600,b_white/v1/ace.png',
+      'https://res.cloudinary.com/demo/image/upload/e_trim:10/c_fit,w_720,h_480/c_lpad,w_800,h_600,b_white/v1/ace.png',
     );
   });
 });

@@ -400,7 +400,10 @@ const bookingSchema = new Schema(
       tripId:       { type: Number, default: null },
       feedUniqueId: { type: String, default: null },
       shareUrl:     { type: String, default: null },
-      syncedAt:     { type: Date,   default: null }
+      syncedAt:     { type: Date,   default: null },
+      closedAt:     { type: Date,   default: null }, // set once FT accepted the close or cancel
+      eta:          { type: Date },
+      lastPosition: { type: [Number], default: undefined } // last [lng, lat] seen from FT
     },
 
     // Soft delete

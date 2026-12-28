@@ -58,6 +58,19 @@ export const pinLoginSchema = z.object({
 });
 
 /**
+ * PIN Status Validator (phone screen: PIN or OTP?)
+ * POST /api/v1/auth/pin/status
+ */
+export const pinStatusSchema = z.object({
+  body: z.object({
+    phone: z.string().min(10, 'Phone number must be at least 10 digits'),
+    role: z.enum(['customer', 'driver', 'supplier'], {
+      errorMap: () => ({ message: 'Role must be customer, driver, or supplier' })
+    })
+  })
+});
+
+/**
  * Set PIN Validator (first-time, after OTP login)
  * POST /api/v1/auth/pin/set
  */

@@ -3,11 +3,12 @@ import * as authController from '../controllers/auth.controller.js';
 import { verifyJWT, checkRole } from '../middlewares/auth.middleware.js';
 import { isSuperAdmin } from '../middlewares/roleCheck.middleware.js';
 import { requirePermission } from '../middlewares/requirePermission.js';
-import { authLimiter, refreshLimiter, otpLimiter, otpVerifyLimiter, pinLoginLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { authLimiter, refreshLimiter, otpLimiter, otpVerifyLimiter, pinLoginLimiter, pinStatusLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
 import {
   sendOTPSchema,
   verifyOTPSchema,
+  pinStatusSchema,
   pinLoginSchema,
   setPinSchema,
   changePinSchema,
@@ -29,6 +30,7 @@ const router = express.Router();
 router.post('/otp/send', otpLimiter, validate(sendOTPSchema), authController.sendOTP);
 router.post('/otp/resend', otpLimiter, validate(sendOTPSchema), authController.resendOTP);
 router.post('/otp/verify', otpVerifyLimiter, validate(verifyOTPSchema), authController.verifyOTP);
+router.post('/pin/status', pinStatusLimiter, validate(pinStatusSchema), authController.pinStatus);
 router.post('/pin/login', pinLoginLimiter, validate(pinLoginSchema), authController.pinLogin);
 router.post('/pin/reset', otpVerifyLimiter, validate(resetPinSchema), authController.resetPin);
 router.post('/login/staff', authLimiter, validate(staffLoginSchema), authController.staffLogin);

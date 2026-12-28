@@ -2,6 +2,11 @@
 
 > Format: `YYYY-MM-DD | <repo> | <file(s)> | <summary>`
 
+### 2026-12-28 — Phone-first PIN status check
+
+#### Added
+- `POST /api/v1/auth/pin/status` (public): body `{ phone, role }`, returns `{ hasPin }`. Unknown numbers and numbers without a PIN both return `hasPin: false`. Blocked or locked users with a PIN return `true`. Soft-deleted users return `false`. Phone is normalized like the other PIN endpoints. Limited by the new `pinStatusLimiter` (per client IP, 30 per 15 min, env `PIN_STATUS_LIMIT` / `PIN_STATUS_WINDOW_MS`, Redis store `rl:pin-status:`). `test/auth.pinStatus.spec.js`.
+
 ### 2026-12-26 — Same framing for truck images in the customer app
 
 #### Fixed

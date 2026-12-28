@@ -213,6 +213,20 @@ export const pinLoginLimiter = rateLimit({
 });
 
 /**
+ * PIN Status Rate Limiter
+ * Keyed by client IP, not phone: the threat is walking through many numbers.
+ * Limits: 30 checks per 15 minutes per IP (env: PIN_STATUS_LIMIT, PIN_STATUS_WINDOW_MS).
+ */
+export const pinStatusLimiter = rateLimit({
+  windowMs: envInt('PIN_STATUS_WINDOW_MS', 15 * 60 * 1000),
+  limit: () => envInt('PIN_STATUS_LIMIT', 30),
+  message: 'Too many PIN status checks, please try again later',
+  keyGenerator: (req) => req.ip || req.connection?.remoteAddress,
+  handler,
+  store: createRedisStore('rl:pin-status:')
+});
+
+/**
  * File Upload Rate Limiter
  * For document/image upload endpoints
  * Moderate limits to prevent storage abuse

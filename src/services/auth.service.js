@@ -199,6 +199,15 @@ class AuthService {
   }
 
   /**
+   * Whether a non-deleted (phone, role) account has a PIN. Unknown numbers return
+   * false, so callers cannot tell them apart from known numbers without a PIN.
+   */
+  static async hasPin(phone, role) {
+    const user = await User.findOne({ phone: normalizePhone(phone), role, isDeleted: false }).select('+pin');
+    return !!user?.pin;
+  }
+
+  /**
    * Mobile Login with phone + 4-digit PIN
    */
   static async pinLogin(phone, role, pin, deviceInfo = {}) {

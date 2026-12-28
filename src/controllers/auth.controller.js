@@ -64,6 +64,20 @@ export const verifyOTP = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Does this phone + role have a PIN? Drives PIN-vs-OTP choice on the phone screen.
+ * POST /api/v1/auth/pin/status
+ */
+export const pinStatus = asyncHandler(async (req, res) => {
+  const { phone, role } = req.body;
+
+  const hasPin = await AuthService.hasPin(phone, role);
+
+  return res.status(200).json(
+    new ApiResponse(200, { hasPin }, 'PIN status fetched')
+  );
+});
+
+/**
  * Login with phone + 4-digit PIN
  * POST /api/v1/auth/pin/login
  */
